@@ -341,6 +341,27 @@ body::after{
 .seat.me .nm{color:var(--ink)}
 .seat.out{opacity:.32}
 .seat.out .nm{text-decoration:line-through}
+
+/* ============ speak list : one player per row ============ */
+.speak-list{display:flex;flex-direction:column;border:1px solid var(--line);background:rgba(255,255,255,.012);margin-bottom:18px}
+.speak-row{
+  display:grid;grid-template-columns:34px 1fr;gap:14px;align-items:start;
+  padding:13px 16px;border-bottom:1px solid var(--line-soft);transition:background .3s ease;
+}
+.speak-row:last-child{border-bottom:0}
+.speak-row .rk{font-family:var(--num);font-size:11px;letter-spacing:.2em;color:var(--muted-2);padding-top:3px}
+.speak-row .who{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.speak-row .nm{font-family:var(--serif);font-size:15.5px;letter-spacing:.14em;color:var(--ink-2)}
+.speak-row .ai-mini{font-family:var(--num);font-size:8px;letter-spacing:.18em;color:#9BBB8A;border:1px solid rgba(127,162,104,.45);padding:1px 5px}
+.speak-row .st{font-family:var(--num);font-size:8.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted-2)}
+.speak-row .st.on{color:var(--ok)}
+.speak-row .txt{margin-top:6px;font-size:13px;line-height:1.75;color:var(--muted);font-family:var(--serif);letter-spacing:.04em;word-break:break-word}
+.speak-row .txt.empty{color:var(--muted-2);font-style:normal}
+.speak-row.me{background:rgba(212,64,46,.07);box-shadow:inset 2px 0 0 var(--red)}
+.speak-row.me .nm{color:var(--ink)}
+.speak-row.me .txt{color:var(--ink-2)}
+.speak-row.out{opacity:.35}
+.speak-row.out .nm{text-decoration:line-through}
 .seat .ai-mini{font-family:var(--num);font-size:8px;letter-spacing:.18em;color:#9BBB8A;border:1px solid rgba(127,162,104,.45);padding:1px 5px;vertical-align:middle}
 .seat .say{margin-top:10px;font-size:11.5px;line-height:1.7;color:var(--muted);font-family:var(--serif);letter-spacing:.04em}
 .seat .say .q{color:var(--red);opacity:.7}
@@ -629,6 +650,7 @@ body::after{
 
         <div class="speak-grid">
           <div>
+            <div class="speak-list" id="speakSeats"></div>
             <div class="say-box" id="sayBox">
               <div class="h">你的发言 <span>YOUR TURN TO SPEAK</span></div>
               <div class="say-row">
@@ -637,7 +659,6 @@ body::after{
               </div>
               <div class="say-meta" id="sayMeta">本轮可修改，重新发送会覆盖上一条</div>
             </div>
-            <div class="seat-grid" id="speakSeats"></div>
             <div class="note-card">
               <div class="h">Speaking tips</div>
               <p>描述要具体但留有余地：说说它的用途、形状、场景，却不要直接点破词语。注意听谁的描述在「绕着走」——那可能就是卧底。</p>
@@ -749,7 +770,8 @@ function mapState(v){
       ready:me.ready, voted:me.voted, say:me.say, spectator:me.spectator
     }:null,
     words:v.words, winner:v.winner, endReason:v.endReason,
-    tally:v.tally, log:v.log||[], isHost:!!v.isHost, spectator:!!v.spectator
+    tally:v.tally?{counts:v.tally.counts, top:v.tally.top, outId:v.tally.outKey, max:v.tally.max}:null,
+    log:v.log||[], isHost:!!v.isHost, spectator:!!v.spectator
   };
 }
 
@@ -826,6 +848,7 @@ function render(s){
   }
   if(s.phase!==prev && s.phase==='vote'){ UI.selectedVote=null; UI.myVoted=false; }
   if(s.phase!==prev && s.phase==='speak'){ UI.sayDraft=''; }
+  if(s.phase!==prev) speakSig='';
   renderRail(s);
   renderTopbar(s);
   var view = {lobby:'view-lobby', deal:'view-deal', speak:'view-speak', vote:'view-vote', result:'view-vote', end:'view-end'}[s.phase] || 'view-lobby';
@@ -964,17 +987,31 @@ function renderDeal(s){
 }
 
 /* ---------- speak ---------- */
+var speakSig='';
 function renderSpeak(s){
-  $('speakSeats').innerHTML=s.players.map(function(p,i){
-    var say=p.say && p.alive
-      ? '<div class="say'+(p.isAI?'':' human')+'"><span class="q">“</span>'+esc(p.say)+'<span class="q">”</span></div>' : '';
-    return '<div class="seat'+(p.id===(s.you&&s.you.id)?' me':'')+(p.alive?'':' out')+'" style="animation-delay:'+(i*0.04)+'s">'+
-      '<div class="top"><div class="no">Seat '+pad(i+1)+'</div>'+
-      '<div class="status '+(p.online?'on':'off')+'"><i></i><span>'+(p.online?'在线':'掉线')+'</span></div></div>'+
-      '<div class="nm">'+esc(p.name)+(p.isAI?' <span class="ai-mini">AI</span>':'')+'</div>'+
-      say+
-    '</div>';
-  }).join('');
+  /* 每秒都会走到这里：只有内容变了才重建，避免整块重绘导致闪烁 */
+  var sigKey=s.players.map(function(p){
+    return [p.id,p.name,p.alive,p.online,p.isAI,p.say||''].join('\u0001');
+  }).join('\u0002')+'#'+(s.you&&s.you.id);
+
+  if(sigKey!==speakSig){
+    speakSig=sigKey;
+    $('speakSeats').innerHTML=s.players.map(function(p,i){
+      var mine=p.id===(s.you&&s.you.id);
+      var txt=p.alive&&p.say ? esc(p.say) : (p.alive?'（还没发言）':'—');
+      return '<div class="speak-row'+(!p.alive?' out':'')+(mine?' me':'')+'">'+
+        '<div class="rk">'+pad(i+1)+'</div>'+
+        '<div>'+
+          '<div class="who">'+
+            '<span class="nm">'+esc(p.name)+'</span>'+
+            (p.isAI?'<span class="ai-mini">AI</span>':'')+
+            '<span class="st '+(p.online?'on':'')+'">'+(p.online?'在线':'掉线')+'</span>'+
+          '</div>'+
+          '<div class="txt'+(p.alive&&p.say?'':' empty')+'">'+txt+'</div>'+
+        '</div>'+
+      '</div>';
+    }).join('');
+  }
 
   $('ringLabel').textContent='自由发言';
   $('ringSub').textContent='Round '+pad(s.round)+' · Everyone speaks';
@@ -983,12 +1020,8 @@ function renderSpeak(s){
   var canSay=!!(s.you&&s.you.alive);
   var sayInput=$('inSay');
   $('sayBox').style.display=canSay?'':'none';
-  if(document.activeElement===sayInput){
-    UI.sayDraft=sayInput.value;
-  } else {
-    sayInput.value=UI.sayDraft;
-  }
-  $('sayMeta').textContent=mySay?'已发言：你上面说的话会出现在你的座位上，可随时修改':'本轮可修改，重新发送会覆盖上一条';
+  if(canSay && document.activeElement!==sayInput) sayInput.value=UI.sayDraft;
+  $('sayMeta').textContent=mySay?'已发言：上面列表里能看到你说的话，可随时修改重发':'说完会显示在上面的列表里';
 
   $('speakActions').innerHTML = NET.isHost
     ? '<button class="btn" id="btnSkipSpeak"><span>结束发言 · 进入投票</span></button><button class="btn ghost" id="btnHostEnd"><span>结束本局</span></button><div class="note">房主可提前进入投票或终止游戏</div>'
@@ -1180,8 +1213,8 @@ function submitSay(){
   var text=($('inSay').value||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
   if(!text){ toast('先写点什么再发言'); return; }
   if(socket) socket.emit('say', {text:text});
-  UI.sayDraft=text;
-  $('inSay').value=text;
+  UI.sayDraft='';
+  $('inSay').value='';
   toast('发言已发送');
 }
 $('btnSay').addEventListener('click', submitSay);
