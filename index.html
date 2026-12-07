@@ -344,6 +344,22 @@ body::after{
 .seat .ai-mini{font-family:var(--num);font-size:8px;letter-spacing:.18em;color:#9BBB8A;border:1px solid rgba(127,162,104,.45);padding:1px 5px;vertical-align:middle}
 .seat .say{margin-top:10px;font-size:11.5px;line-height:1.7;color:var(--muted);font-family:var(--serif);letter-spacing:.04em}
 .seat .say .q{color:var(--red);opacity:.7}
+.seat .say.human{color:var(--ink-2);border-left:2px solid var(--red);padding-left:9px}
+
+/* ============ say box ============ */
+.say-box{border:1px solid var(--line);background:rgba(255,255,255,.018);padding:18px 20px;margin-bottom:18px}
+.say-box .h{font-family:var(--serif);font-size:15px;letter-spacing:.18em;margin-bottom:12px;display:flex;align-items:baseline;gap:12px}
+.say-box .h span{font-family:var(--num);font-size:8.5px;letter-spacing:.3em;color:var(--muted-2)}
+.say-row{display:flex;gap:10px}
+.say-row input{
+  flex:1;min-width:0;background:var(--bg-deep);border:1px solid var(--line);color:var(--ink);
+  font-family:var(--sans);font-size:14px;letter-spacing:.08em;padding:11px 14px;outline:0;
+  transition:border-color .25s ease;
+}
+.say-row input:focus{border-color:var(--red)}
+.say-row input::placeholder{color:var(--muted-2)}
+.say-row .btn{padding:11px 26px;flex:0 0 auto}
+.say-meta{margin-top:9px;font-size:11px;color:var(--muted-2);letter-spacing:.08em}
 
 .note-card{margin-top:26px;padding:20px 24px;border-left:2px solid var(--gold);background:rgba(201,162,39,.055);max-width:72ch}
 .note-card .h{font-family:var(--num);font-size:9px;letter-spacing:.32em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
@@ -613,6 +629,14 @@ body::after{
 
         <div class="speak-grid">
           <div>
+            <div class="say-box" id="sayBox">
+              <div class="h">你的发言 <span>YOUR TURN TO SPEAK</span></div>
+              <div class="say-row">
+                <input id="inSay" maxlength="60" placeholder="描述你的词，但别直接说出来…" autocomplete="off">
+                <button class="btn primary" id="btnSay"><span>发言</span></button>
+              </div>
+              <div class="say-meta" id="sayMeta">本轮可修改，重新发送会覆盖上一条</div>
+            </div>
             <div class="seat-grid" id="speakSeats"></div>
             <div class="note-card">
               <div class="h">Speaking tips</div>
@@ -755,7 +779,7 @@ function stateFor(id){
     }),
     you:(function(){
       var p=findP(id);
-      return p ? {id:p.id, role:p.role, word:p.word, alive:p.alive, ready:p.ready, voted:p.voted} : null;
+      return p ? {id:p.id, role:p.role, word:p.word, alive:p.alive, ready:p.ready, voted:p.voted, say:p.say||null} : null;
     })(),
     words:end ? G.words : null,
     winner:G.winner, endReason:G.endReason,
@@ -891,7 +915,7 @@ function hostBeginSpeak(){
   G.tally=null; G.votes={};
   G.players.forEach(function(p){
     p.voted=false;
-    if(p.isAI) p.say=AI_SPEECH[Math.floor(Math.random()*AI_SPEECH.length)];
+    p.say=p.isAI ? AI_SPEECH[Math.floor(Math.random()*AI_SPEECH.length)] : null;
   });
   hostLog('第 <b>'+G.round+'</b> 轮自由发言开始（60 秒）');
   hostBroadcast();
@@ -1060,6 +1084,13 @@ function hostOnData(conn, msg){
     var need=G.players.filter(function(x){ return x.alive && x.online; });
     var done=need.every(function(x){ return G.votes[x.id]; });
     if(done && need.length>0) hostTally();
+    return;
+  }
+  if(msg.t==='say'){
+    if(G.phase!=='speak') return;
+    if(!p.alive || !p.online || p.isAI) return;
+    p.say=String(msg.text||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
+    hostBroadcast();
     return;
   }
 }
@@ -1299,8 +1330,8 @@ function renderDeal(s){
 /* ---------- speak ---------- */
 function renderSpeak(s){
   $('speakSeats').innerHTML=s.players.map(function(p,i){
-    var say=p.isAI && p.say && p.alive
-      ? '<div class="say"><span class="q">“</span>'+esc(p.say)+'<span class="q">”</span></div>' : '';
+    var say=p.say && p.alive
+      ? '<div class="say'+(p.isAI?'':' human')+'"><span class="q">“</span>'+esc(p.say)+'<span class="q">”</span></div>' : '';
     return '<div class="seat'+(p.id===(s.you&&s.you.id)?' me':'')+(p.alive?'':' out')+'" style="animation-delay:'+(i*0.04)+'s">'+
       '<div class="top"><div class="no">Seat '+pad(i+1)+'</div>'+
       '<div class="status '+(p.online?'on':'off')+'"><i></i><span>'+(p.online?'在线':'掉线')+'</span></div></div>'+
@@ -1311,6 +1342,12 @@ function renderSpeak(s){
 
   $('ringLabel').textContent='自由发言';
   $('ringSub').textContent='Round '+pad(s.round)+' · Everyone speaks';
+
+  var mySay=(s.you&&s.you.say)||'';
+  var canSay=!!(s.you&&s.you.alive);
+  $('sayBox').style.display=canSay?'':'none';
+  $('inSay').value=mySay;
+  $('sayMeta').textContent=mySay?'已发言：你上面说的话会出现在你的座位上，可随时修改':'本轮可修改，重新发送会覆盖上一条';
 
   $('speakActions').innerHTML = NET.isHost
     ? '<button class="btn ghost" id="btnHostEnd"><span>结束本局</span></button><div class="note">房主可随时终止游戏</div>'
@@ -1561,6 +1598,23 @@ $('btnVote').addEventListener('click', function(){
 $('btnVoteClear').addEventListener('click', function(){
   UI.selectedVote=null;
   if(S && (S.phase==='vote'||S.phase==='result')) renderVote(S);
+});
+
+function submitSay(){
+  if(!S || S.phase!=='speak' || !S.you || !S.you.alive) return;
+  var text=($('inSay').value||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
+  if(!text){ toast('先写点什么再发言'); return; }
+  if(NET.isHost){
+    var me=hostPlayer();
+    if(me){ me.say=text; hostBroadcast(); }
+  } else {
+    guestSend({t:'say', text:text});
+  }
+  toast('发言已发送');
+}
+$('btnSay').addEventListener('click', submitSay);
+$('inSay').addEventListener('keydown', function(e){
+  if(e.key==='Enter'){ e.preventDefault(); submitSay(); }
 });
 
 /* ============================================================
