@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;1,6..96,400&family=Noto+Sans+SC:wght@300;400;500;700&family=Noto+Serif+SC:wght@400;600;700;900&display=swap" rel="stylesheet">
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
 <style>
 :root{
   --bg:#12100E; --bg-deep:#0B0A08; --surface:#1A1713; --surface-2:#221D18;
@@ -358,7 +358,8 @@ body::after{
 }
 .say-row input:focus{border-color:var(--red)}
 .say-row input::placeholder{color:var(--muted-2)}
-.say-row .btn{padding:11px 26px;flex:0 0 auto}
+.say-row .btn{padding:11px 26px;flex:0 0 92px;width:92px;min-width:92px}
+@media (max-width:820px){ .say-row .btn{width:92px;min-width:92px;flex:0 0 92px;padding:11px 8px} }
 .say-meta{margin-top:9px;font-size:11px;color:var(--muted-2);letter-spacing:.08em}
 
 .note-card{margin-top:26px;padding:20px 24px;border-left:2px solid var(--gold);background:rgba(201,162,39,.055);max-width:72ch}
@@ -469,11 +470,11 @@ body::after{
     </div>
 
     <div class="room-card" id="roomCard" style="display:none">
-      <div class="k">Room Code</div>
-      <div class="code"><span id="roomCode">------</span><small id="roleTag">房主</small></div>
+      <div class="k">Public Room</div>
+      <div class="code"><span id="roomCode" style="font-size:25px">OPEN</span><small id="roleTag">房主</small></div>
       <div class="row">
         <div class="net status on" id="netStatus"><i></i><span>已连接</span></div>
-        <button class="copy-btn" id="btnCopy">复制</button>
+        <button class="copy-btn" id="btnCopy">复制链接</button>
       </div>
     </div>
 
@@ -508,7 +509,7 @@ body::after{
     <header class="topbar">
       <div>
         <div class="title" id="stageTitle">连接<em>大厅</em></div>
-        <div class="sub" id="stageSub">Set your name, then create or join a room</div>
+        <div class="sub" id="stageSub">Your name is all it takes · 单房间，无需房间号</div>
       </div>
       <div class="pill"><span class="dot"></span><span id="roundPill">Offline · 未连接</span></div>
     </header>
@@ -524,7 +525,7 @@ body::after{
               一张牌，两种相似的词。平民人手一词，卧底只拿到相近的那一张。<br>
               一分钟自由发言，一轮投票放逐，直到卧底落网。
             </div>
-            <div class="stamp">Peer to peer · 无需服务器 · 静态部署即可开玩</div>
+            <div class="stamp">Single room · 打开同一链接即同房间 · 单人自动补 AI</div>
           </div>
 
           <div class="form-card">
@@ -536,15 +537,14 @@ body::after{
               <input id="inName" maxlength="8" placeholder="例如：阿杰" autocomplete="off">
             </div>
 
-            <button class="btn primary" style="width:100%" id="btnCreate"><span>创建房间 · 我是房主</span></button>
+            <button class="btn primary" style="width:100%" id="btnEnter"><span>进入房间</span></button>
 
-            <div class="or">或者加入朋友的房间</div>
+            <div class="or">或者直接开玩</div>
 
-            <div class="field">
-              <label>房间号码</label>
-              <input id="inCode" class="code-in" maxlength="5" placeholder="A3F7K" autocomplete="off">
+            <div class="stamp" style="margin-top:0;display:block;text-align:center;line-height:1.9">
+              无需房间号 · 打开同一链接的人自动进同一个房间<br>
+              只有你一个人时，自动补 3 个 AI 陪你玩
             </div>
-            <button class="btn" style="width:100%" id="btnJoin"><span>加入房间</span></button>
           </div>
         </div>
       </section>
@@ -552,7 +552,7 @@ body::after{
       <!-- LOBBY -->
       <section class="panel" id="view-lobby">
         <div class="sec-head"><div class="num">01</div><h2>大厅集合</h2><div class="rule"></div></div>
-        <p class="sec-desc" id="lobbyDesc">把房间号发给朋友，人齐后由房主开始游戏。第一个进入房间的人自动成为房主。</p>
+        <p class="sec-desc" id="lobbyDesc">把当前页面链接发给朋友，打开同一链接就会进入同一个房间。第一个进来的人自动成为房主；只有你一人时会自动补 3 个 AI。</p>
 
         <div class="lobby-grid">
           <div>
@@ -703,469 +703,104 @@ body::after{
 
 <div id="toast"></div>
 
-<script>
-(function(){
+<script>(function(){
 'use strict';
 
 /* ============================================================
-   word pairs : [civilian, undercover]
+   socket.io client · single room
    ============================================================ */
-var PAIRS = [
-  ["牙刷","梳子"],["橘子","橙子"],["包子","饺子"],["牛奶","豆浆"],
-  ["薯条","薯片"],["洗发水","沐浴露"],["面包","蛋糕"],["口红","唇膏"],
-  ["雨伞","遮阳伞"],["火锅","麻辣烫"],["可乐","雪碧"],["蝴蝶","蜜蜂"],
-  ["电梯","扶梯"],["电话","手机"],["枕头","抱枕"],["眼镜","墨镜"],
-  ["篮球","排球"],["吉他","尤克里里"],["酱油","醋"],["围巾","披肩"],
-  ["警察","保安"],["医生","护士"],["老师","教授"],["月饼","蛋黄酥"],
-  ["摩托车","电动车"],["矿泉水","纯净水"],["果冻","布丁"],["面条","米线"],
-  ["防晒霜","隔离霜"],["洗面奶","洁面乳"],["订书机","回形针"],["鼠标","触摸板"],
-  ["消防员","救生员"],["剪刀","美工刀"],["图书馆","书店"],["冰淇淋","雪糕"],
-  ["马拉松","短跑"],["信用卡","借记卡"],["火车","高铁"],["咖啡","奶茶"],
-  ["羽毛球","网球"],["登山","徒步"],["雪人","企鹅"],["日历","台历"]
-];
-var HINTS = ["Keep it secret","Don't look around","Memorize it","Hide your role"];
-
-/* ============================================================
-   state
-   ============================================================ */
-var NET = { peer:null, hostConn:null, conns:{}, isHost:false, room:'', dead:false, tried:false };
-var ME  = { id:null, name:'' };
-var S   = null;                 // projected game state (both host & guest render from this)
-var UI  = { selectedVote:null, cardFlipped:false, myReady:false, myVoted:false, sayDraft:'' };
-
-/* host-authoritative state */
-var G = null;
+var socket = null;
+var S = null;
+var UI = { selectedVote:null, cardFlipped:false, myReady:false, myVoted:false, sayDraft:'' };
+var NET = { isHost:false, room:'PUBLIC', joined:false };
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
 function pad(n){ return (n<10?'0':'')+n; }
-function shuffle(a){ for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;} return a; }
 function toast(txt){
   var t=$('toast'); t.textContent=txt; t.classList.add('show');
   clearTimeout(t._tm); t._tm=setTimeout(function(){ t.classList.remove('show'); },3200);
 }
-
-/* ============================================================
-   host : game core
-   ============================================================ */
-function hostInit(){
-  G = {
-    phase:'lobby', round:0, timer:0, timerTotal:0,
-    players:[], words:{civ:'',spy:''}, votes:{}, tally:null, winner:null,
-    log:[], logSeq:0, endReason:''
-  };
-}
-function hostPlayer(){ return G.players.filter(function(p){ return p.id===ME.id; })[0]; }
-function findP(id){ return G.players.filter(function(p){ return p.id===id; })[0]; }
-
-function hostLog(html){
-  G.logSeq++;
-  G.log.unshift({n:G.logSeq, html:html});
-  if(G.log.length>30) G.log.pop();
+function clientKey(){
+  var k='';
+  try{ k=localStorage.getItem('uc_key')||''; }catch(e){}
+  if(!k){
+    k='k-'+Math.random().toString(36).slice(2)+'-'+Date.now().toString(36);
+    try{ localStorage.setItem('uc_key',k); }catch(e){}
+  }
+  return k;
 }
 
-function stateFor(id){
-  var end = (G.phase==='end');
+/* 把服务端视图映射成前端渲染函数习惯的结构 */
+function mapState(v){
+  if(!v) return null;
+  var me=v.youSelf||null;
   return {
-    room:NET.room, phase:G.phase, round:G.round, timer:G.timer, timerTotal:G.timerTotal,
-    players:G.players.map(function(p){
+    room:v.room||'PUBLIC', phase:v.phase, round:v.round, timer:v.timer, timerTotal:v.timerTotal,
+    players:(v.players||[]).map(function(p){
       return {
-        id:p.id, name:p.name, alive:p.alive, online:p.online,
-        ready:p.ready, voted:p.voted,
-        isHost:p.id===ME.id, isAI:!!p.isAI, say:p.say||null,
-        role:(end || !p.alive) ? p.role : null,
-        word:(end || !p.alive) ? p.word : null
+        id:p.key, name:p.name, alive:p.alive, online:p.online,
+        ready:p.ready, voted:p.voted, isHost:p.isHost, isAI:p.bot, say:p.say,
+        role:p.role, word:p.word, spectator:p.spectator
       };
     }),
-    you:(function(){
-      var p=findP(id);
-      return p ? {id:p.id, role:p.role, word:p.word, alive:p.alive, ready:p.ready, voted:p.voted, say:p.say||null} : null;
-    })(),
-    words:end ? G.words : null,
-    winner:G.winner, endReason:G.endReason,
-    tally:G.tally, log:G.log
+    you:me?{
+      id:me.key, role:me.role, word:me.word, alive:me.alive,
+      ready:me.ready, voted:me.voted, say:me.say, spectator:me.spectator
+    }:null,
+    words:v.words, winner:v.winner, endReason:v.endReason,
+    tally:v.tally, log:v.log||[], isHost:!!v.isHost, spectator:!!v.spectator
   };
 }
 
-function hostBroadcast(){
-  for(var id in NET.conns){
-    try{
-      if(NET.conns[id].open) NET.conns[id].send({t:'state', s:stateFor(id)});
-    }catch(e){}
-  }
-  render(stateFor(ME.id));
-}
+function enterRoom(){
+  if(typeof io==='undefined'){ toast('联机组件加载失败，请确认通过服务器访问'); return; }
+  var name=($('inName').value||'').trim();
+  if(!name){ toast('请先填写昵称'); $('inName').focus(); return; }
+  name=name.slice(0,8);
+  try{ localStorage.setItem('uc_name',name); }catch(e){}
 
-var AI_NAMES = ['阿智','小满','阿布','小七','阿泽','小柚','阿岚','小禾'];
-var AI_SPEECH = [
-  '我这个东西挺常见的，涩涩说不清楚，反正大家平时都见过。',
-  '我觉得它偏日常那一类，不是什么稀罕物件。',
-  '嗯……用途比较广，形状嘛，说圆不圆说方不方。',
-  '这个我不太会形容，就先跟着大家的节奏说吧。',
-  '它给我感觉是那种放在家里会用得到的东西。',
-  '我倾向于认为它不算特别贵，属于大众消费品。'
-];
-
-function hostTick(){
-  if(G.phase==='deal' || G.phase==='speak' || G.phase==='vote' || G.phase==='result'){
-    var phaseBefore=G.phase;
-    if(G.phase==='deal') hostTickAIReady();
-    if(G.phase==='vote') hostTickAIVote();
-    if(G.phase!==phaseBefore) return;
-    G.timer--;
-    if(G.timer<=0){
-      if(G.phase==='deal')       hostBeginSpeak();
-      else if(G.phase==='speak') hostBeginVote();
-      else if(G.phase==='vote')  hostTally();
-      else if(G.phase==='result')hostBeginSpeak();
-    } else {
-      hostBroadcast();
-    }
-  }
-}
-
-function hostTickAIReady(){
-  var changed=false;
-  G.players.forEach(function(p){
-    if(p.isAI && p.alive && p.online && !p.ready){
-      p.ready=true; changed=true;
-      hostLog(esc(p.name)+' 已准备好');
-    }
+  if(socket){ socket.disconnect(); }
+  socket=io();
+  NET.joined=false;
+  socket.on('connect', function(){
+    socket.emit('join', {key:clientKey(), name:name});
   });
-  if(changed){ hostBroadcast(); hostCheckAllReady(); }
-}
-
-function aiPickTarget(ai){
-  var alive=G.players.filter(function(p){ return p.alive && p.online && p.id!==ai.id; });
-  if(!alive.length) return null;
-  var civs=alive.filter(function(p){ return p.role!=='spy'; });
-  var spies=alive.filter(function(p){ return p.role==='spy'; });
-  if(ai.role==='spy') return civs.length ? civs[Math.floor(Math.random()*civs.length)] : alive[0];
-  if(spies.length && Math.random()<0.5) return spies[Math.floor(Math.random()*spies.length)];
-  var pool=civs.length?civs:alive;
-  return pool[Math.floor(Math.random()*pool.length)];
-}
-
-function hostTickAIVote(){
-  var changed=false;
-  G.players.forEach(function(p){
-    if(p.isAI && p.alive && p.online && !G.votes[p.id]){
-      var t=aiPickTarget(p);
-      if(t){ G.votes[p.id]=t.id; p.voted=true; changed=true; }
-    }
-  });
-  if(changed){
-    hostBroadcast();
-    var need=G.players.filter(function(x){ return x.alive && x.online; });
-    if(need.length>0 && need.every(function(x){ return G.votes[x.id]; })) hostTally();
-  }
-}
-
-function hostAddAI(n){
-  if(!G || G.phase!=='lobby') return;
-  if(G.players.length>=12){ toast('房间已满（最多 12 人）'); return; }
-  var exist=G.players.length, added=0;
-  for(var i=0;i<n && G.players.length<12;i++){
-    var name=AI_NAMES[(exist+i)%AI_NAMES.length];
-    var k=2, base=name;
-    while(G.players.some(function(p){ return p.name===name; })){ name=base+(k++); }
-    G.players.push({id:'ai-'+Date.now()+'-'+i, name:name, role:null, word:null,
-      alive:true, online:true, ready:false, voted:false, isAI:true});
-    added++;
-  }
-  if(added){
-    hostLog('房主加入了 '+added+' 名 AI 玩家（仅本机模拟）');
-    hostBroadcast();
-  }
-}
-
-function hostRemoveAI(){
-  if(!G || G.phase!=='lobby') return;
-  var n=G.players.filter(function(p){ return p.isAI; }).length;
-  if(!n) return;
-  G.players=G.players.filter(function(p){ return !p.isAI; });
-  hostLog('房主移除了 '+n+' 名 AI 玩家');
-  hostBroadcast();
-}
-
-function hostStartGame(){
-  if(G.phase!=='lobby'){ return; }
-  if(G.players.length<3){ toast('至少需要 3 名玩家'); return; }
-  if(G.players.filter(function(p){return p.online;}).length<3){ toast('在线玩家不足 3 人'); return; }
-
-  G.players = G.players.filter(function(p){ return p.online; });
-  var pair = PAIRS[Math.floor(Math.random()*PAIRS.length)];
-  G.words = {civ:pair[0], spy:pair[1]};
-
-  var pool = shuffle(G.players.slice());
-  pool[0].role='spy'; pool[0].word=pair[1];
-  for(var i=1;i<pool.length;i++){ pool[i].role='civ'; pool[i].word=pair[0]; }
-  G.players.forEach(function(p){ p.alive=true; p.ready=false; p.voted=false; });
-
-  G.round=0; G.votes={}; G.tally=null; G.winner=null; G.endReason='';
-  hostLog('发牌完成，身份已秘密分配');
-  hostLog('房主开始了游戏');
-  G.phase='deal'; G.timer=30; G.timerTotal=30;
-  hostBroadcast();
-}
-
-function hostBeginSpeak(){
-  G.round++;
-  G.phase='speak'; G.timer=60; G.timerTotal=60;
-  G.tally=null; G.votes={};
-  G.players.forEach(function(p){
-    p.voted=false;
-    p.say=p.isAI ? AI_SPEECH[Math.floor(Math.random()*AI_SPEECH.length)] : null;
-  });
-  hostLog('第 <b>'+G.round+'</b> 轮自由发言开始（60 秒）');
-  hostBroadcast();
-}
-
-function hostBeginVote(){
-  G.phase='vote'; G.timer=45; G.timerTotal=45;
-  G.votes={}; G.tally=null;
-  G.players.forEach(function(p){ p.voted=false; });
-  hostLog('第 <b>'+G.round+'</b> 轮投票开始');
-  hostBroadcast();
-}
-
-function hostTally(){
-  var counts={}, aliveList=[];
-  G.players.forEach(function(p){ counts[p.id]=0; if(p.alive && p.online) aliveList.push(p); });
-  Object.keys(G.votes).forEach(function(voter){
-    var t=G.votes[voter];
-    if(counts[t]!==undefined) counts[t]++;
-  });
-
-  var max=0, top=[];
-  aliveList.forEach(function(p){
-    var c=counts[p.id]||0;
-    if(c>max){ max=c; top=[p.id]; }
-    else if(c===max && c>0){ top.push(p.id); }
-  });
-
-  var outId = (top.length===1 && max>0) ? top[0] : null;
-  G.tally = {counts:counts, top:top, outId:outId, max:max};
-
-  if(!outId){
-    hostLog('第 '+G.round+' 轮：<b>平票</b>，无人出局');
-    G.phase='result'; G.timer=7; G.timerTotal=7;
-    hostBroadcast();
-    return;
-  }
-
-  var out=findP(outId);
-  out.alive=false;
-  var roleTxt = out.role==='spy' ? '<b>卧底</b>' : '平民';
-  hostLog('第 '+G.round+' 轮：'+esc(out.name)+' 以 <b>'+max+' 票</b> 出局，身份为 '+roleTxt);
-
-  if(out.role==='spy'){
-    hostEnd('civ','卧底 '+out.name+' 被成功投出，平民阵营获胜');
-    return;
-  }
-  var spyAlive = G.players.filter(function(p){ return p.alive && p.role==='spy'; }).length;
-  var civAlive = G.players.filter(function(p){ return p.alive && p.role!=='spy'; }).length;
-  if(spyAlive===0){ hostEnd('civ','卧底已被投出'); return; }
-  if(civAlive<=1){ hostEnd('spy','卧底撑到了最后，卧底阵营获胜'); return; }
-
-  G.phase='result'; G.timer=7; G.timerTotal=7;
-  hostBroadcast();
-}
-
-function hostEnd(winner, reason){
-  G.phase='end'; G.winner=winner; G.endReason=reason||'';
-  G.timer=0;
-  hostLog('本局结束：<b>'+(winner==='civ'?'平民阵营获胜':(winner==='spy'?'卧底阵营获胜':'游戏提前结束'))+'</b>');
-  hostBroadcast();
-  if(winner==='spy') confetti();
-}
-
-function hostBackToLobby(){
-  G.phase='lobby'; G.round=0; G.timer=0;
-  G.players.forEach(function(p){ p.role=null; p.word=null; p.alive=true; p.ready=false; p.voted=false; });
-  G.votes={}; G.tally=null; G.winner=null; G.endReason='';
-  hostLog('房主重置了牌局，等待开始');
-  hostBroadcast();
-}
-
-function hostCheckAllReady(){
-  if(G.phase!=='deal') return;
-  var all = G.players.every(function(p){ return p.ready || !p.online; });
-  if(all) hostBeginSpeak();
-}
-
-/* ============================================================
-   host : networking
-   ============================================================ */
-function genCode(){
-  var chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s='';
-  for(var i=0;i<5;i++) s+=chars.charAt(Math.floor(Math.random()*chars.length));
-  return s;
-}
-
-function createRoom(){
-  if(typeof Peer==='undefined'){ toast('网络组件加载失败，请刷新页面重试'); return; }
-  if(!ME.name){ toast('请先填写昵称'); return; }
-  var code=genCode();
-  hostPeer(code, 0);
-}
-
-function hostPeer(code, attempt){
-  var p = new Peer('uc-'+code, {debug:0});
-  NET.tried=false;
-  p.on('open', function(id){
-    NET.peer=p; NET.isHost=true; NET.room=code; ME.id=id;
-    hostInit();
-    var me={id:id, name:ME.name, role:null, word:null, alive:true, online:true, ready:false, voted:false};
-    G.players.push(me);
-    hostLog('<b>'+esc(ME.name)+'</b> 创建了房间，成为房主');
+  socket.on('joined', function(j){
+    NET.joined=true;
     showRoom();
-    hostAddAI(3);
-    hostBroadcast();
-    setInterval(hostTick, 1000);
+    toast('已进入房间，你好 '+j.name);
   });
-  p.on('connection', function(conn){
-    conn.on('data', function(msg){ hostOnData(conn, msg); });
-    conn.on('close', function(){ hostOnClose(conn); });
-    conn.on('error', function(){ hostOnClose(conn); });
-  });
-  p.on('error', function(err){
-    if(err.type==='unavailable-id' && attempt<5 && !NET.tried){
-      NET.tried=true;
-      setTimeout(function(){ hostPeer(genCode(), attempt+1); }, 260);
-      return;
+  socket.on('state', function(v){
+    NET.isHost=!!v.isHost;
+    var s=mapState(v);
+    if(s && s.you && s.you.spectator && !$('spectatorTip')){
+      var tip=document.createElement('div');
+      tip.id='spectatorTip';
+      tip.style.cssText='margin:0 0 18px;padding:12px 16px;border:1px dashed var(--line);color:var(--muted);font-size:12.5px;letter-spacing:.08em';
+      tip.textContent='你是在本局进行中进来的，当前为旁观模式；本局结束后会自动加入。';
+      var panels=document.querySelector('.panels');
+      if(panels) panels.insertBefore(tip,panels.firstChild);
     }
-    if(err.type==='unavailable-id') return;
-    toast('建房失败：'+(err.type||'网络错误'));
+    if(s && !(s.you&&s.you.spectator)){
+      var old=$('spectatorTip'); if(old) old.remove();
+    }
+    var prev=socket._prevPhase;
+    render(s);
+    if(s.phase==='end' && prev!=='end' && s.winner==='spy') confetti();
+    socket._prevPhase=s.phase;
+  });
+  socket.on('toast', function(m){ toast(m.text||''); });
+  socket.on('disconnect', function(){
+    toast('与房间断开连接，正在重连…');
   });
 }
 
-function hostOnData(conn, msg){
-  if(!msg || !msg.t) return;
-  if(msg.t==='join'){
-    if(G.phase!=='lobby'){
-      try{ conn.send({t:'reject', text:'游戏已开始，请等本局结束后再来'}); }catch(e){}
-      setTimeout(function(){ try{ conn.close(); }catch(e){} }, 400);
-      return;
-    }
-    if(G.players.length>=12){
-      try{ conn.send({t:'reject', text:'房间已满（最多 12 人）'}); }catch(e){}
-      setTimeout(function(){ try{ conn.close(); }catch(e){} }, 400);
-      return;
-    }
-    var name=String(msg.name||'玩家').replace(/\s+/g,'').slice(0,8) || '玩家';
-    var base=name, k=2;
-    while(findP && G.players.some(function(p){ return p.name===name; })){ name=base+k; k++; }
-    NET.conns[conn.peer]=conn;
-    G.players.push({id:conn.peer, name:name, role:null, word:null, alive:true, online:true, ready:false, voted:false});
-    hostLog('<b>'+esc(name)+'</b> 加入了房间');
-    try{ conn.send({t:'welcome', id:conn.peer}); }catch(e){}
-    hostBroadcast();
-    return;
-  }
-  var p=findP(conn.peer);
-  if(!p) return;
-
-  if(msg.t==='ready'){
-    p.ready=true;
-    hostLog(esc(p.name)+' 已准备好');
-    hostBroadcast();
-    hostCheckAllReady();
-    return;
-  }
-  if(msg.t==='vote'){
-    if(G.phase!=='vote') return;
-    var target=findP(msg.target);
-    if(!target || !target.alive || !target.online) return;
-    if(!p.alive || !p.online) return;
-    G.votes[p.id]=msg.target;
-    p.voted=true;
-    hostBroadcast();
-    var need=G.players.filter(function(x){ return x.alive && x.online; });
-    var done=need.every(function(x){ return G.votes[x.id]; });
-    if(done && need.length>0) hostTally();
-    return;
-  }
-  if(msg.t==='say'){
-    if(G.phase!=='speak') return;
-    if(!p.alive || !p.online || p.isAI) return;
-    p.say=String(msg.text||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
-    hostBroadcast();
-    return;
-  }
-}
-
-function hostOnClose(conn){
-  var p=findP(conn.peer);
-  delete NET.conns[conn.peer];
-  if(!p) return;
-  if(G.phase==='lobby'){
-    G.players=G.players.filter(function(x){ return x.id!==conn.peer; });
-    hostLog('<b>'+esc(p.name)+'</b> 离开了房间');
-  } else if(p.alive){
-    p.alive=false; p.online=false;
-    hostLog('<b>'+esc(p.name)+'</b> 掉线，自动离场');
-    if(G.phase!=='end'){
-      var spyAlive=G.players.filter(function(x){ return x.alive && x.role==='spy'; }).length;
-      var civAlive=G.players.filter(function(x){ return x.alive && x.role!=='spy'; }).length;
-      if(spyAlive===0) hostEnd('civ','卧底掉线离场');
-      else if(civAlive<=1) hostEnd('spy','卧底撑到了最后');
-    }
-  } else {
-    p.online=false;
-  }
-  hostBroadcast();
-}
-
-/* ============================================================
-   guest : networking
-   ============================================================ */
-function joinRoom(){
-  if(typeof Peer==='undefined'){ toast('网络组件加载失败，请刷新页面重试'); return; }
-  if(!ME.name){ toast('请先填写昵称'); return; }
-  var code=($('inCode').value||'').trim().toUpperCase();
-  if(code.length!==5){ toast('请输入 5 位房间号码'); return; }
-
-  var p=new Peer({debug:0});
-  p.on('open', function(id){
-    ME.id=id; NET.peer=p; NET.isHost=false; NET.room=code;
-    var conn=p.connect('uc-'+code, {reliable:true, serialization:'json'});
-    NET.hostConn=conn;
-    conn.on('open', function(){
-      conn.send({t:'join', name:ME.name});
-      showRoom();
-    });
-    conn.on('data', function(msg){ guestOnData(msg); });
-    conn.on('close', function(){
-      if(NET.dead) return;
-      NET.dead=true;
-      toast('房主已断开，房间解散');
-      $('netStatus').className='status off';
-      $('netStatus').querySelector('span').textContent='连接断开';
-    });
-    conn.on('error', function(){ toast('连接房间失败'); });
-  });
-  p.on('error', function(err){
-    if(err.type==='peer-unavailable'){ toast('房间不存在或已关闭'); return; }
-    toast('网络错误：'+(err.type||'未知'));
-  });
-}
-
-function guestOnData(msg){
-  if(!msg || !msg.t) return;
-  if(msg.t==='welcome'){ return; }
-  if(msg.t==='reject'){ toast(msg.text||'无法加入'); NET.dead=true; setTimeout(function(){ location.reload(); }, 1600); return; }
-  if(msg.t==='state'){ render(msg.s); return; }
-  if(msg.t==='tick'){
-    if(S){ S.timer=msg.timer; updateTimer(); }
-    return;
-  }
-}
-
-function guestSend(obj){
-  if(NET.hostConn && NET.hostConn.open){
-    try{ NET.hostConn.send(obj); }catch(e){ toast('发送失败，请重试'); }
-  }
+function showRoom(){
+  $('roomCard').style.display='';
+  $('roomCode').textContent='ROOM';
+  $('lobbyCode').textContent='PUBLIC';
+  $('roleTag').textContent=NET.isHost?'房主':'玩家';
 }
 
 /* ============================================================
@@ -1210,7 +845,7 @@ function showView(id){
 
 function renderRail(s){
   $('roomCard').style.display='';
-  $('roomCode').textContent=s.room||'------';
+  $('roomCode').textContent='OPEN';
   $('roleTag').textContent=NET.isHost?'房主':'玩家';
   $('roleTag').style.color=NET.isHost?'var(--gold)':'var(--muted)';
   $('roleTag').style.borderColor=NET.isHost?'rgba(201,162,39,.45)':'var(--line)';
@@ -1280,16 +915,16 @@ function renderLobby(s){
       '<div class="note">AI 在本机模拟，会自动准备、发言与投票，方便单人测试流程</div>';
   } else {
     actions='<button class="btn lg" disabled><span>等待房主开始</span></button>'+
-      '<div class="note">第一个进入房间的人是房主，由他控制游戏开始与结束</div>';
+      '<div class="note">把页面链接发给朋友，打开同一链接即可进入同一房间</div>';
   }
   $('lobbyActions').innerHTML=actions;
   if(NET.isHost){
     var b=$('btnHostStart');
-    if(b && !b.disabled) b.addEventListener('click', function(){ hostStartGame(); });
+    if(b && !b.disabled) b.addEventListener('click', function(){ socket.emit('start'); });
     var ba=$('btnAddAI');
-    if(ba && !ba.disabled) ba.addEventListener('click', function(){ hostAddAI(1); });
+    if(ba && !ba.disabled) ba.addEventListener('click', function(){ socket.emit('addAI'); });
     var br=$('btnRemoveAI');
-    if(br && !br.disabled) br.addEventListener('click', function(){ hostRemoveAI(); });
+    if(br && !br.disabled) br.addEventListener('click', function(){ socket.emit('removeAI'); });
   }
   $('lobbyHint').innerHTML='等待其他玩家加入<span class="dots-load"><i></i><i></i><i></i></span>';
 }
@@ -1356,12 +991,14 @@ function renderSpeak(s){
   $('sayMeta').textContent=mySay?'已发言：你上面说的话会出现在你的座位上，可随时修改':'本轮可修改，重新发送会覆盖上一条';
 
   $('speakActions').innerHTML = NET.isHost
-    ? '<button class="btn ghost" id="btnHostEnd"><span>结束本局</span></button><div class="note">房主可随时终止游戏</div>'
+    ? '<button class="btn" id="btnSkipSpeak"><span>结束发言 · 进入投票</span></button><button class="btn ghost" id="btnHostEnd"><span>结束本局</span></button><div class="note">房主可提前进入投票或终止游戏</div>'
     : '<div class="note">房主可随时结束本局 · 发言时间结束自动进入投票</div>';
   if(NET.isHost){
+    var bs=$('btnSkipSpeak');
+    if(bs) bs.addEventListener('click', function(){ socket.emit('skipSpeak'); });
     var b=$('btnHostEnd');
     if(b) b.addEventListener('click', function(){
-      hostEnd(null,'房主提前结束了游戏');
+      socket.emit('end');
     });
   }
 }
@@ -1468,8 +1105,8 @@ function renderEnd(s){
     : '<button class="btn lg" disabled><span>等待房主开局</span></button><div class="note">房主可以重新开一局，或回到大厅调整</div>';
 
   if(NET.isHost){
-    $('btnAgain').addEventListener('click', function(){ hostBackToLobby(); hostStartGame(); });
-    $('btnBackLobby').addEventListener('click', function(){ hostBackToLobby(); });
+    $('btnAgain').addEventListener('click', function(){ socket.emit('again'); });
+    $('btnBackLobby').addEventListener('click', function(){ socket.emit('back'); });
   }
 }
 
@@ -1497,6 +1134,59 @@ function updateTimer(){
   }
 }
 
+
+
+/* ============================================================
+   ui events
+   ============================================================ */
+$('btnEnter').addEventListener('click', enterRoom);
+$('inName').addEventListener('keydown', function(e){ if(e.key==='Enter') enterRoom(); });
+
+$('btnCopy').addEventListener('click', function(){
+  var url=location.href.split('?')[0];
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(function(){ toast('房间链接已复制，发给朋友即可同房间游玩'); },
+      function(){ toast('把当前页面链接发给朋友即可'); });
+  } else { toast('把当前页面链接发给朋友即可'); }
+});
+
+$('card3d').addEventListener('click', function(){
+  if(UI.cardFlipped) return;
+  UI.cardFlipped=true;
+  $('card3d').classList.add('flipped');
+  if(S && S.phase==='deal') renderDeal(S);
+});
+
+$('btnReady').addEventListener('click', function(){
+  if(UI.myReady) return;
+  UI.myReady=true;
+  if(socket) socket.emit('ready');
+  if(S && S.phase==='deal') renderDeal(S);
+});
+
+$('btnVote').addEventListener('click', function(){
+  if(!UI.selectedVote) return;
+  UI.myVoted=true;
+  if(socket) socket.emit('vote', {target:UI.selectedVote});
+  toast('已投票，等待其他玩家…');
+});
+$('btnVoteClear').addEventListener('click', function(){
+  UI.selectedVote=null;
+  if(S && (S.phase==='vote'||S.phase==='result')) renderVote(S);
+});
+
+function submitSay(){
+  if(!S || S.phase!=='speak' || !S.you || !S.you.alive) return;
+  var text=($('inSay').value||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
+  if(!text){ toast('先写点什么再发言'); return; }
+  if(socket) socket.emit('say', {text:text});
+  UI.sayDraft=text;
+  $('inSay').value=text;
+  toast('发言已发送');
+}
+$('btnSay').addEventListener('click', submitSay);
+$('inSay').addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); submitSay(); } });
+
 /* ============================================================
    confetti
    ============================================================ */
@@ -1520,110 +1210,7 @@ function confetti(){
   }
 }
 
-/* ============================================================
-   ui events
-   ============================================================ */
-function showRoom(){
-  $('roomCard').style.display='';
-  $('roomCode').textContent=NET.room;
-  $('lobbyCode').textContent=NET.room;
-  toast('已进入房间 '+NET.room);
-}
 
-$('btnCreate').addEventListener('click', function(){
-  var n=($('inName').value||'').trim();
-  if(!n){ toast('请先填写昵称'); $('inName').focus(); return; }
-  ME.name=n.slice(0,8);
-  try{ localStorage.setItem('uc_name', ME.name); }catch(e){}
-  createRoom();
-});
-
-$('btnJoin').addEventListener('click', function(){
-  var n=($('inName').value||'').trim();
-  if(!n){ toast('请先填写昵称'); $('inName').focus(); return; }
-  ME.name=n.slice(0,8);
-  try{ localStorage.setItem('uc_name', ME.name); }catch(e){}
-  joinRoom();
-});
-
-$('inCode').addEventListener('input', function(){
-  this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'');
-});
-$('inCode').addEventListener('keydown', function(e){
-  if(e.key==='Enter') $('btnJoin').click();
-});
-$('inName').addEventListener('keydown', function(e){
-  if(e.key==='Enter') $('btnCreate').click();
-});
-
-$('btnCopy').addEventListener('click', function(){
-  var code=NET.room||'';
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(code).then(function(){ toast('房间号已复制：'+code); },
-      function(){ toast('房间号：'+code); });
-  } else {
-    toast('房间号：'+code);
-  }
-});
-
-$('card3d').addEventListener('click', function(){
-  if(UI.cardFlipped) return;
-  UI.cardFlipped=true;
-  $('card3d').classList.add('flipped');
-  if(S && S.phase==='deal') renderDeal(S);
-});
-
-$('btnReady').addEventListener('click', function(){
-  if(UI.myReady) return;
-  UI.myReady=true;
-  guestSend({t:'ready'});
-  if(NET.isHost){
-    var me=hostPlayer();
-    if(me){ me.ready=true; hostBroadcast(); hostCheckAllReady(); }
-  }
-  if(S && S.phase==='deal') renderDeal(S);
-});
-
-$('btnVote').addEventListener('click', function(){
-  if(!UI.selectedVote) return;
-  UI.myVoted=true;
-  guestSend({t:'vote', target:UI.selectedVote});
-  if(NET.isHost){
-    var me=hostPlayer();
-    if(me && G.phase==='vote'){
-      G.votes[me.id]=UI.selectedVote;
-      me.voted=true;
-      hostBroadcast();
-      var need=G.players.filter(function(x){ return x.alive && x.online; });
-      if(need.every(function(x){ return G.votes[x.id]; })) hostTally();
-    }
-  }
-  toast('已投票，等待其他玩家…');
-});
-
-$('btnVoteClear').addEventListener('click', function(){
-  UI.selectedVote=null;
-  if(S && (S.phase==='vote'||S.phase==='result')) renderVote(S);
-});
-
-function submitSay(){
-  if(!S || S.phase!=='speak' || !S.you || !S.you.alive) return;
-  var text=($('inSay').value||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
-  if(!text){ toast('先写点什么再发言'); return; }
-  if(NET.isHost){
-    var me=hostPlayer();
-    if(me){ me.say=text; hostBroadcast(); }
-  } else {
-    guestSend({t:'say', text:text});
-  }
-  UI.sayDraft=text;
-  $('inSay').value=text;
-  toast('发言已发送');
-}
-$('btnSay').addEventListener('click', submitSay);
-$('inSay').addEventListener('keydown', function(e){
-  if(e.key==='Enter'){ e.preventDefault(); submitSay(); }
-});
 
 /* ============================================================
    boot
@@ -1632,12 +1219,9 @@ $('inSay').addEventListener('keydown', function(e){
   var saved='';
   try{ saved=localStorage.getItem('uc_name')||''; }catch(e){}
   if(saved) $('inName').value=saved;
-  if(typeof Peer==='undefined'){
-    toast('PeerJS 加载失败，请检查网络后刷新页面');
-  }
+  if(typeof io==='undefined') toast('联机组件未能加载，请确认已从服务器打开页面');
 })();
 
-})();
-</script>
+})();</script>
 </body>
 </html>

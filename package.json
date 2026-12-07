@@ -1,0 +1,16 @@
+{
+  "name": "who-undercover",
+  "version": "1.0.0",
+  "private": true,
+  "description": "谁是卧底 · 单房间联机对战",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}
