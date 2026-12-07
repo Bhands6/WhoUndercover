@@ -362,6 +362,13 @@ body::after{
 .speak-row.me .txt{color:var(--ink-2)}
 .speak-row.out{opacity:.35}
 .speak-row.out .nm{text-decoration:line-through}
+.speak-row.fresh{animation:sayIn .5s cubic-bezier(.2,.8,.2,1) both}
+@keyframes sayIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.speak-empty{
+  padding:26px 18px;text-align:center;color:var(--muted-2);
+  font-family:var(--serif);font-size:13.5px;letter-spacing:.1em;line-height:1.9;
+}
+.speak-empty.small{padding:12px 18px;font-size:12px;border-top:1px dashed var(--line-soft)}
 .seat .ai-mini{font-family:var(--num);font-size:8px;letter-spacing:.18em;color:#9BBB8A;border:1px solid rgba(127,162,104,.45);padding:1px 5px;vertical-align:middle}
 .seat .say{margin-top:10px;font-size:11.5px;line-height:1.7;color:var(--muted);font-family:var(--serif);letter-spacing:.04em}
 .seat .say .q{color:var(--red);opacity:.7}
@@ -770,7 +777,7 @@ function mapState(v){
     players:(v.players||[]).map(function(p){
       return {
         id:p.key, name:p.name, alive:p.alive, online:p.online,
-        ready:p.ready, voted:p.voted, isHost:p.isHost, isAI:p.bot, say:p.say,
+        ready:p.ready, voted:p.voted, isHost:p.isHost, isAI:p.bot, say:p.say, sayAt:p.sayAt||0,
         role:p.role, word:p.word, spectator:p.spectator
       };
     }),
@@ -995,21 +1002,31 @@ function renderDeal(s){
 
 /* ---------- speak ---------- */
 function renderSpeak(s){
-  setHTML('speakSeats', s.players.map(function(p,i){
+  /* 发言流水：只显示已经开口的人，按开口先后排列，谁说了就出现在下面 */
+  var spoken=s.players.filter(function(p){ return p.alive && p.say; })
+    .sort(function(a,b){ return (a.sayAt||0)-(b.sayAt||0); });
+  var waiting=s.players.filter(function(p){ return p.alive && !p.say; }).length;
+
+  var html=spoken.map(function(p,k){
     var mine=p.id===(s.you&&s.you.id);
-    var txt=p.alive&&p.say ? esc(p.say) : (p.alive?'（还没发言）':'—');
-    return '<div class="speak-row'+(!p.alive?' out':'')+(mine?' me':'')+'">'+
-      '<div class="rk">'+pad(i+1)+'</div>'+
+    return '<div class="speak-row'+(mine?' me':'')+(k===spoken.length-1?' fresh':'')+'">'+
+      '<div class="rk">'+pad(k+1)+'</div>'+
       '<div>'+
         '<div class="who">'+
           '<span class="nm">'+esc(p.name)+'</span>'+
           (p.isAI?'<span class="ai-mini">AI</span>':'')+
-          '<span class="st '+(p.online?'on':'')+'">'+(p.online?'在线':'掉线')+'</span>'+
         '</div>'+
-        '<div class="txt'+(p.alive&&p.say?'':' empty')+'">'+txt+'</div>'+
+        '<div class="txt">“'+esc(p.say)+'”</div>'+
       '</div>'+
     '</div>';
-  }).join(''));
+  }).join('');
+
+  if(!spoken.length){
+    html='<div class="speak-empty">还没有人发言，第一个开口的人会出现在这里<span class="dots-load"><i></i><i></i><i></i></span></div>';
+  } else if(waiting>0){
+    html+='<div class="speak-empty small">还有 '+waiting+' 人没有发言…</div>';
+  }
+  setHTML('speakSeats', html);
 
   $('ringLabel').textContent='自由发言';
   $('ringSub').textContent='Round '+pad(s.round)+' · Everyone speaks';

@@ -154,14 +154,14 @@ function viewFor(socketId) {
     phase: state.phase, round: state.round, timer: state.timer, timerTotal: state.timerTotal,
     players: [...players.values()].filter(p => p.online).map(p => ({
       key: p.key, name: p.name, bot: p.bot, online: p.online, spectator: p.spectator,
-      alive: p.alive, ready: p.ready, voted: p.voted, say: p.say,
+      alive: p.alive, ready: p.ready, voted: p.voted, say: p.say, sayAt: p.sayAt || 0,
       isHost: p.key === hostKey,
       role: (end || !p.alive) ? p.role : null,
       word: (end || !p.alive) ? p.word : null
     })),
     youSelf: me ? {
       key: me.key, role: me.role, word: me.word, alive: me.alive,
-      ready: me.ready, voted: me.voted, say: me.say, spectator: me.spectator
+      ready: me.ready, voted: me.voted, say: me.say, sayAt: me.sayAt || 0, spectator: me.spectator
     } : null,
     words: end ? state.words : null,
     winner: state.winner, endReason: state.endReason,
@@ -183,7 +183,7 @@ function startGame(actorKey) {
   pool.forEach((p, i) => {
     p.role = i === 0 ? 'spy' : 'civ';
     p.word = i === 0 ? pair[1] : pair[0];
-    p.alive = true; p.ready = false; p.voted = false; p.say = null;
+    p.alive = true; p.ready = false; p.voted = false; p.say = null; p.sayAt = 0;
   });
   state.round = 0; state.votes = {}; state.tally = null; state.winner = null; state.endReason = '';
   log('发牌完成，身份已秘密分配');
@@ -195,7 +195,7 @@ function beginSpeak() {
   state.round++;
   state.phase = 'speak'; state.timer = SPEAK_TIME; state.timerTotal = SPEAK_TIME;
   state.tally = null; state.votes = {};
-  players.forEach(p => { p.voted = false; p.say = null; });
+  players.forEach(p => { p.voted = false; p.say = null; p.sayAt = 0; });
   // AI 不一次性说完：排成随机队列，每隔几秒才有一个开口
   state.aiQueue = shuffle(activePlayers().filter(p => p.bot && p.alive).map(p => p.key));
   state.nextAISayAt = Date.now() + AI_SAY_MIN * (0.6 + Math.random() * 0.6);
@@ -254,7 +254,7 @@ function backToLobby() {
   players.forEach(p => {
     if (p.spectator) p.spectator = false;
     p.role = null; p.word = null; p.alive = true;
-    p.ready = false; p.voted = false; p.say = null;
+    p.ready = false; p.voted = false; p.say = null; p.sayAt = 0;
   });
   state.votes = {}; state.tally = null; state.winner = null; state.endReason = '';
   log('房主重置了牌局，等待开始');
@@ -294,6 +294,7 @@ setInterval(() => {
     const p = players.get(key);
     if (p && p.bot && p.alive && p.online && !p.say) {
       p.say = pick(AI_SPEECH);
+      p.sayAt = Date.now();
       // 下一个 AI 的开口时间：形成先后感
       state.nextAISayAt = Date.now() + AI_SAY_MIN + Math.random() * (AI_SAY_MAX - AI_SAY_MIN);
       broadcast();
@@ -371,6 +372,7 @@ io.on('connection', socket => {
     const p = key ? players.get(key) : null;
     if (!p || state.phase !== 'speak' || p.spectator || !p.alive || p.bot) return;
     p.say = String(payload && payload.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 60);
+    p.sayAt = Date.now();
     broadcast();
   });
   socket.on('vote', payload => {
