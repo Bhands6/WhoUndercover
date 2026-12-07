@@ -736,6 +736,15 @@ var UI = { selectedVote:null, cardFlipped:false, myReady:false, myVoted:false, s
 var NET = { isHost:false, room:'PUBLIC', joined:false };
 
 function $(id){ return document.getElementById(id); }
+/* 只有内容真正变化时才重建 innerHTML，避免每秒重绘引发闪烁与动画重播 */
+var SIG = {};
+function setHTML(id, html){
+  if(SIG[id]===html) return false;
+  SIG[id]=html;
+  $(id).innerHTML=html;
+  return true;
+}
+function resetSigs(){ SIG={}; }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
 function pad(n){ return (n<10?'0':'')+n; }
 function toast(txt){
@@ -848,7 +857,7 @@ function render(s){
   }
   if(s.phase!==prev && s.phase==='vote'){ UI.selectedVote=null; UI.myVoted=false; }
   if(s.phase!==prev && s.phase==='speak'){ UI.sayDraft=''; }
-  if(s.phase!==prev) speakSig='';
+  if(s.phase!==prev) resetSigs();
   renderRail(s);
   renderTopbar(s);
   var view = {lobby:'view-lobby', deal:'view-deal', speak:'view-speak', vote:'view-vote', result:'view-vote', end:'view-end'}[s.phase] || 'view-lobby';
@@ -883,18 +892,18 @@ function renderRail(s){
     if(i===cur) el.classList.add('is-now');
   });
 
-  $('tRound').innerHTML=s.round+'<small>轮</small>';
-  $('tOnline').innerHTML=s.players.filter(function(p){return p.online;}).length+'<small>人</small>';
-  $('tAlive').innerHTML=s.players.filter(function(p){return p.alive;}).length+'<small>人</small>';
+  setHTML('tRound', s.round+'<small>轮</small>');
+  setHTML('tOnline', s.players.filter(function(p){return p.online;}).length+'<small>人</small>');
+  setHTML('tAlive', s.players.filter(function(p){return p.alive;}).length+'<small>人</small>');
 
-  $('log').innerHTML=(s.log||[]).map(function(l,i){
+  setHTML('log', (s.log||[]).map(function(l,i){
     return '<div class="log-item" style="animation-delay:'+(i*0.03)+'s"><div class="idx">'+pad(l.n)+'</div><div>'+l.html+'</div></div>';
-  }).join('');
+  }).join(''));
 }
 
 function renderTopbar(s){
   var t=PHASE_TITLE[s.phase]||PHASE_TITLE.lobby;
-  $('stageTitle').innerHTML=t[0];
+  setHTML('stageTitle', t[0]);
   $('stageSub').textContent=t[1];
   var pill='Round '+pad(s.round)+' · ';
   if(s.phase==='lobby') pill='Room '+s.room+' · Lobby';
@@ -912,7 +921,7 @@ function sealText(r){ return r==='spy' ? '卧' : '民'; }
 /* ---------- lobby ---------- */
 function renderLobby(s){
   $('lobbyCode').textContent=s.room;
-  $('lobbyList').innerHTML=s.players.map(function(p,i){
+  setHTML('lobbyList', s.players.map(function(p,i){
     return '<div class="pl'+(p.id===(s.you&&s.you.id)?' me':'')+'" style="animation-delay:'+(i*0.05)+'s">'+
       '<div class="avatar">'+esc(p.name.slice(0,1))+'</div>'+
       '<div><div class="nm">'+esc(p.name)+'</div>'+
@@ -923,7 +932,7 @@ function renderLobby(s){
         (p.id===(s.you&&s.you.id)?'<div class="tag me">You</div>':'')+
       '</div>'+
     '</div>';
-  }).join('');
+  }).join(''));
 
   var actions='';
   if(NET.isHost){
@@ -940,8 +949,7 @@ function renderLobby(s){
     actions='<button class="btn lg" disabled><span>等待房主开始</span></button>'+
       '<div class="note">把页面链接发给朋友，打开同一链接即可进入同一房间</div>';
   }
-  $('lobbyActions').innerHTML=actions;
-  if(NET.isHost){
+  if(setHTML('lobbyActions', actions) && NET.isHost){
     var b=$('btnHostStart');
     if(b && !b.disabled) b.addEventListener('click', function(){ socket.emit('start'); });
     var ba=$('btnAddAI');
@@ -949,7 +957,6 @@ function renderLobby(s){
     var br=$('btnRemoveAI');
     if(br && !br.disabled) br.addEventListener('click', function(){ socket.emit('removeAI'); });
   }
-  $('lobbyHint').innerHTML='等待其他玩家加入<span class="dots-load"><i></i><i></i><i></i></span>';
 }
 
 /* ---------- deal ---------- */
@@ -967,51 +974,42 @@ function renderDeal(s){
   $('cardSeal').textContent=sealText(me.role);
   $('cardSeal').className='seal small'+(isSpy?'':' gold');
 
-  $('deckStrip').innerHTML=s.players.map(function(p,i){
+  setHTML('deckStrip', s.players.map(function(p,i){
     var cls='chip'+(p.ready?' done':'')+((UI.myReady&&p.id===me.id)?'':'');
     return '<div class="'+cls+'"><div class="n">'+(p.ready?'✓':pad(i+1))+'</div><div class="t">'+esc(p.name)+'</div></div>';
-  }).join('');
+  }).join(''));
 
   var btn=$('btnReady');
   if(UI.myReady){
-    btn.disabled=true;
-    btn.innerHTML='<span>等待其他玩家…</span>';
+    if(!btn.disabled){ btn.disabled=true; btn.innerHTML='<span>等待其他玩家…</span>'; }
     $('dealQ').textContent='你已准备好，等其他人看完牌';
     $('dealQ2').textContent='Waiting for other players';
   } else {
-    btn.disabled=!UI.cardFlipped;
-    btn.innerHTML='<span>我准备好了</span>';
+    var wantDisabled=!UI.cardFlipped;
+    if(btn.disabled!==wantDisabled) btn.disabled=wantDisabled;
+    setHTML('btnReady', '<span>我准备好了</span>');
     $('dealQ').textContent=UI.cardFlipped?'记住你的词，别让别人看见':'点击卡牌查看你的词';
     $('dealQ2').textContent=UI.cardFlipped?'Memorize it, then tap ready':'Tap the card to reveal your word';
   }
 }
 
 /* ---------- speak ---------- */
-var speakSig='';
 function renderSpeak(s){
-  /* 每秒都会走到这里：只有内容变了才重建，避免整块重绘导致闪烁 */
-  var sigKey=s.players.map(function(p){
-    return [p.id,p.name,p.alive,p.online,p.isAI,p.say||''].join('\u0001');
-  }).join('\u0002')+'#'+(s.you&&s.you.id);
-
-  if(sigKey!==speakSig){
-    speakSig=sigKey;
-    $('speakSeats').innerHTML=s.players.map(function(p,i){
-      var mine=p.id===(s.you&&s.you.id);
-      var txt=p.alive&&p.say ? esc(p.say) : (p.alive?'（还没发言）':'—');
-      return '<div class="speak-row'+(!p.alive?' out':'')+(mine?' me':'')+'">'+
-        '<div class="rk">'+pad(i+1)+'</div>'+
-        '<div>'+
-          '<div class="who">'+
-            '<span class="nm">'+esc(p.name)+'</span>'+
-            (p.isAI?'<span class="ai-mini">AI</span>':'')+
-            '<span class="st '+(p.online?'on':'')+'">'+(p.online?'在线':'掉线')+'</span>'+
-          '</div>'+
-          '<div class="txt'+(p.alive&&p.say?'':' empty')+'">'+txt+'</div>'+
+  setHTML('speakSeats', s.players.map(function(p,i){
+    var mine=p.id===(s.you&&s.you.id);
+    var txt=p.alive&&p.say ? esc(p.say) : (p.alive?'（还没发言）':'—');
+    return '<div class="speak-row'+(!p.alive?' out':'')+(mine?' me':'')+'">'+
+      '<div class="rk">'+pad(i+1)+'</div>'+
+      '<div>'+
+        '<div class="who">'+
+          '<span class="nm">'+esc(p.name)+'</span>'+
+          (p.isAI?'<span class="ai-mini">AI</span>':'')+
+          '<span class="st '+(p.online?'on':'')+'">'+(p.online?'在线':'掉线')+'</span>'+
         '</div>'+
-      '</div>';
-    }).join('');
-  }
+        '<div class="txt'+(p.alive&&p.say?'':' empty')+'">'+txt+'</div>'+
+      '</div>'+
+    '</div>';
+  }).join(''));
 
   $('ringLabel').textContent='自由发言';
   $('ringSub').textContent='Round '+pad(s.round)+' · Everyone speaks';
@@ -1023,16 +1021,14 @@ function renderSpeak(s){
   if(canSay && document.activeElement!==sayInput) sayInput.value=UI.sayDraft;
   $('sayMeta').textContent=mySay?'已发言：上面列表里能看到你说的话，可随时修改重发':'说完会显示在上面的列表里';
 
-  $('speakActions').innerHTML = NET.isHost
+  var actHTML = NET.isHost
     ? '<button class="btn" id="btnSkipSpeak"><span>结束发言 · 进入投票</span></button><button class="btn ghost" id="btnHostEnd"><span>结束本局</span></button><div class="note">房主可提前进入投票或终止游戏</div>'
     : '<div class="note">房主可随时结束本局 · 发言时间结束自动进入投票</div>';
-  if(NET.isHost){
+  if(setHTML('speakActions', actHTML) && NET.isHost){
     var bs=$('btnSkipSpeak');
     if(bs) bs.addEventListener('click', function(){ socket.emit('skipSpeak'); });
     var b=$('btnHostEnd');
-    if(b) b.addEventListener('click', function(){
-      socket.emit('end');
-    });
+    if(b) b.addEventListener('click', function(){ socket.emit('end'); });
   }
 }
 
@@ -1045,7 +1041,7 @@ function renderVote(s){
     ? '你怀疑谁是卧底？点选一名玩家并确认。全员投完或时间归零后公开唱票。'
     : (s.tally && s.tally.outId ? '本轮投票结果已公布。' : '平票，无人出局，即将进入下一轮发言。');
 
-  $('voteGrid').innerHTML=s.players.map(function(p,i){
+  var gridHTML = s.players.map(function(p,i){
     var canVote = voting && p.alive && p.online;
     var cls='vote-card'+(canVote?'':' dead')+((UI.selectedVote===p.id&&voting)?' sel':'');
     var voted = (p.id===meId && s.you && s.you.voted) ? '<div class="voted">已投票</div>' : '';
@@ -1056,28 +1052,30 @@ function renderVote(s){
     '</div>';
   }).join('');
 
-  Array.prototype.forEach.call($('voteGrid').querySelectorAll('.vote-card'), function(card){
-    if(card.classList.contains('dead')) return;
-    card.addEventListener('click', function(){
-      if(!S || S.phase!=='vote') return;
-      UI.selectedVote=card.getAttribute('data-id');
-      renderVote(S);
+  if(setHTML('voteGrid', gridHTML)){
+    Array.prototype.forEach.call($('voteGrid').querySelectorAll('.vote-card'), function(card){
+      if(card.classList.contains('dead')) return;
+      card.addEventListener('click', function(){
+        if(!S || S.phase!=='vote') return;
+        UI.selectedVote=card.getAttribute('data-id');
+        renderVote(S);
+      });
     });
-  });
+  }
 
   var need=s.players.filter(function(p){ return p.alive && p.online; }).length;
   var done=s.players.filter(function(p){ return p.alive && p.online && p.voted; }).length;
-  $('voteProgress').innerHTML='<i></i><span>已投票 '+done+' / '+need+'</span>';
+  setHTML('voteProgress', '<i></i><span>已投票 '+done+' / '+need+'</span>');
   $('voteProgress').className='status'+(done>=need?' on':'');
 
   var btn=$('btnVote');
   if(voting){
-    btn.disabled=!UI.selectedVote;
-    btn.innerHTML='<span>确认投票</span>';
+    if(btn.disabled!==!UI.selectedVote) btn.disabled=!UI.selectedVote;
+    setHTML('btnVote', '<span>确认投票</span>');
     $('btnVoteClear').style.display='';
   } else {
-    btn.disabled=true;
-    btn.innerHTML='<span>唱票中…</span>';
+    if(!btn.disabled) btn.disabled=true;
+    setHTML('btnVote', '<span>唱票中…</span>');
     $('btnVoteClear').style.display='none';
   }
 
@@ -1086,7 +1084,7 @@ function renderVote(s){
     if(s.tally.outId){
       var out=s.players.filter(function(p){ return p.id===s.tally.outId; })[0];
       if(out){
-        zone.innerHTML='<div class="result-banner">'+
+        setHTML('resultZone', '<div class="result-banner">'+
           '<div class="who"><div class="seal'+(out.role==='spy'?'':' gold')+'">'+sealText(out.role)+'</div>'+
           '<div><div class="nm">'+esc(out.name)+'</div>'+
           '<div class="rl '+(out.role==='spy'?'red':'civ')+'">'+roleLabel(out.role)+'</div></div></div>'+
@@ -1096,17 +1094,17 @@ function renderVote(s){
               ? '卧底已被投出，本局结束。'
               : '可惜，他不是卧底。游戏继续，下一轮发言即将开始。')+
           '</div>'+
-        '</div>';
+        '</div>');
       }
     } else {
-      zone.innerHTML='<div class="result-banner"><div class="who">'+
+      setHTML('resultZone', '<div class="result-banner"><div class="who">'+
         '<div class="seal gold">平</div><div><div class="nm">平票 · 无人出局</div>'+
         '<div class="rl civ">Next round</div></div></div>'+
         '<div style="color:var(--muted);font-size:12.5px;letter-spacing:.14em">票数相同或无人投票，直接进入下一轮发言。</div>'+
-      '</div>';
+      '</div>');
     }
   } else {
-    zone.innerHTML='';
+    setHTML('resultZone', '');
   }
 }
 
@@ -1122,7 +1120,7 @@ function renderEnd(s){
     ? s.endReason + '。下面是本局所有人的牌面。'
     : '下面是本局所有人的牌面。';
 
-  $('revealGrid').innerHTML=s.players.map(function(p,i){
+  setHTML('revealGrid', s.players.map(function(p,i){
     var cls='reveal-card'+(p.role==='spy'?' red':'');
     return '<div class="'+cls+'" style="animation-delay:'+(i*0.07)+'s">'+
       (p.role==='spy'?'<div class="rip"></div>':'')+
@@ -1131,13 +1129,13 @@ function renderEnd(s){
       '<div class="wd">'+esc(p.word||'—')+'</div>'+
       '<div class="rl">'+roleLabel(p.role)+'</div>'+
     '</div>';
-  }).join('');
+  }).join(''));
 
-  $('endActions').innerHTML = NET.isHost
+  var endAct = NET.isHost
     ? '<button class="btn primary lg" id="btnAgain"><span>再来一局</span></button><button class="btn ghost" id="btnBackLobby"><span>回到大厅</span></button>'
     : '<button class="btn lg" disabled><span>等待房主开局</span></button><div class="note">房主可以重新开一局，或回到大厅调整</div>';
 
-  if(NET.isHost){
+  if(setHTML('endActions', endAct) && NET.isHost){
     $('btnAgain').addEventListener('click', function(){ socket.emit('again'); });
     $('btnBackLobby').addEventListener('click', function(){ socket.emit('back'); });
   }
