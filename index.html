@@ -598,7 +598,7 @@ body::after{
       <!-- LOBBY -->
       <section class="panel" id="view-lobby">
         <div class="sec-head"><div class="num">01</div><h2>大厅集合</h2><div class="rule"></div></div>
-        <p class="sec-desc" id="lobbyDesc">把当前页面链接发给朋友，打开同一链接就会进入同一个房间。第一个进来的人自动成为房主；只有你一人时会自动补 3 个 AI。</p>
+        <p class="sec-desc" id="lobbyDesc">把当前页面链接发给朋友，打开同一链接就会进入同一个房间。第一个进来的人自动成为房主；只有你一人时会自动补 3 个 AI，一旦有真人加入 AI 立刻退出。</p>
 
         <div class="lobby-grid">
           <div>
@@ -971,7 +971,7 @@ function renderLobby(s){
         '<button class="btn ghost" id="btnAddAI" '+(s.players.length>=12?'disabled':'')+'><span>+ 添加 AI</span></button>'+
         '<button class="btn ghost" id="btnRemoveAI" '+(aiN?'':'disabled')+'><span>移除 AI（'+aiN+'）</span></button>'+
       '</div>'+
-      '<div class="note">AI 在本机模拟，会自动准备、发言与投票，方便单人测试流程</div>';
+      '<div class="note">AI 会自动准备、发言与投票；一旦有真人加入，AI 立即退出</div>';
   } else {
     actions='<button class="btn lg" disabled><span>等待房主开始</span></button>'+
       '<div class="note">把页面链接发给朋友，打开同一链接即可进入同一房间</div>';

@@ -100,6 +100,8 @@ function uniqueName(base, exceptKey) {
 function nameOf(key) { const p = players.get(key); return p ? p.name : ''; }
 function activePlayers() { return [...players.values()].filter(p => p.online && !p.spectator); }
 function onlineHumans() { return activePlayers().filter(p => !p.bot); }
+// 所有在线真人（含对局中进来的旁观者）——用于判断"已经有真人陪玩，AI 该退场"
+function onlineHumanCount() { return [...players.values()].filter(p => !p.bot && p.online).length; }
 function keyForSocket(sid) { return sockets.get(sid) || null; }
 function socketForKey(key) {
   for (const [sid, k] of sockets) if (k === key) return io.sockets.sockets.get(sid);
@@ -119,18 +121,37 @@ function log(html) {
 /* ---------- AI：只有 1 个真人时补 3 个，第二个真人进来就退场 ---------- */
 function syncBots() {
   ensureHost();
-  // 游戏进行中不增减 AI：否则重建的 AI 没有身份，会破坏发牌结果
-  if (state.phase !== 'lobby' && state.phase !== 'end') return;
-  const humans = onlineHumans().length;
+  const humans = onlineHumanCount();
   const bots = [...players.values()].filter(p => p.bot);
-  const need = humans === 1 ? BOT_COUNT : 0;
-  if (need === 0 || humans === 0) {
-    bots.forEach(b => players.delete(b.key));
+
+  // 有第二个真人进来（或房间空了）→ 立刻清掉所有 AI，任何时候都生效
+  if (humans >= 2 || humans === 0) {
+    if (bots.length) {
+      bots.forEach(b => players.delete(b.key));
+      // 清掉指向已退出 AI 的票
+      Object.keys(state.votes).forEach(k => {
+        if (!players.has(state.votes[k])) delete state.votes[k];
+      });
+      log('有真人加入了，AI 陪练自动退出');
+    }
     if (humans === 0) hostKey = null;
+    // 若正在对局，AI 退出后可能凑不齐人，及时收尾
+    if (state.phase !== 'lobby' && state.phase !== 'end') {
+      const alive = activePlayers().filter(p => p.alive);
+      const spyAlive = alive.filter(p => p.role === 'spy').length;
+      const civAlive = alive.filter(p => p.role !== 'spy').length;
+      if (spyAlive === 0) endGame('civ', '卧底已随 AI 退出，平民阵营获胜');
+      else if (civAlive <= 1) endGame('spy', '卧底撑到了最后，卧底阵营获胜');
+      else if (alive.length < 2) endGame(null, '真人加入，本局结束');
+    }
     return;
   }
+
+  // 只有 1 个真人：只在大厅/结算阶段补 AI，对局进行中不补
+  if (state.phase !== 'lobby' && state.phase !== 'end') return;
+
   let guard = 0;
-  while ([...players.values()].filter(p => p.bot).length < need && guard++ < 20) {
+  while ([...players.values()].filter(p => p.bot).length < BOT_COUNT && guard++ < 20) {
     const key = 'bot:' + Math.random().toString(36).slice(2, 8);
     const used = new Set([...players.values()].map(p => p.name));
     const name = BOT_NAMES.find(n => !used.has(n)) || ('玩家' + Math.floor(Math.random() * 90 + 10));
