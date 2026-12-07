@@ -921,7 +921,7 @@ function renderRail(s){
 
   setHTML('tRound', s.round+'<small>轮</small>');
   setHTML('tOnline', s.players.filter(function(p){return p.online;}).length+'<small>人</small>');
-  setHTML('tAlive', s.players.filter(function(p){return p.alive;}).length+'<small>人</small>');
+  setHTML('tAlive', s.players.filter(function(p){ return p.alive && !p.spectator; }).length+'<small>人</small>');
 
   setHTML('log', (s.log||[]).map(function(l,i){
     return '<div class="log-item" style="animation-delay:'+(i*0.03)+'s"><div class="idx">'+pad(l.n)+'</div><div>'+l.html+'</div></div>';
@@ -989,6 +989,23 @@ function renderLobby(s){
 /* ---------- deal ---------- */
 function renderDeal(s){
   var me=s.you||{};
+  if(me.spectator){
+    $('cardWord').textContent='观';
+    $('cardWord').className='cn blank';
+    $('cardWordEn').textContent='你正在旁观，本局结束后自动加入';
+    $('cardRoleTag').textContent='Spectator';
+    $('cardRoleTag').className='tag2';
+    $('cardSeal').textContent='观';
+    $('cardSeal').className='seal small';
+    $('dealQ').textContent='你正在旁观本局，不能发言与投票';
+    $('dealQ2').textContent='Watching · You will join next round';
+    var rb=$('btnReady');
+    if(rb){ rb.disabled=true; setHTML('btnReady','<span>旁观中</span>'); }
+    setHTML('deckStrip', s.players.filter(function(p){return !p.spectator;}).map(function(p,i){
+      return '<div class="chip'+(p.ready?' done':'')+'"><div class="n">'+(p.ready?'✓':pad(i+1))+'</div><div class="t">'+esc(p.name)+'</div></div>';
+    }).join(''));
+    return;
+  }
   $('dealBadge').textContent='Player';
   $('dealName').textContent=(s.players.filter(function(p){return p.id===me.id;})[0]||{}).name||'—';
 
@@ -1001,7 +1018,7 @@ function renderDeal(s){
   $('cardSeal').textContent=sealText(me.role);
   $('cardSeal').className='seal small'+(isSpy?'':' gold');
 
-  setHTML('deckStrip', s.players.map(function(p,i){
+  setHTML('deckStrip', s.players.filter(function(p){ return !p.spectator; }).map(function(p,i){
     var cls='chip'+(p.ready?' done':'')+((UI.myReady&&p.id===me.id)?'':'');
     return '<div class="'+cls+'"><div class="n">'+(p.ready?'✓':pad(i+1))+'</div><div class="t">'+esc(p.name)+'</div></div>';
   }).join(''));
@@ -1069,11 +1086,21 @@ function renderSpeak(s){
   $('ringSub').textContent='Round '+pad(s.round)+' · Everyone speaks';
 
   var mySay=(s.you&&s.you.say)||'';
-  var canSay=!!(s.you&&s.you.alive);
+  var amISpectator=!!(s.you&&s.you.spectator);
+  var canSay=!!(s.you&&s.you.alive) && !amISpectator;
   var sayInput=$('inSay');
   $('sayBox').style.display=canSay?'':'none';
   if(canSay && document.activeElement!==sayInput) sayInput.value=UI.sayDraft;
   $('sayMeta').textContent=mySay?'已发言：上面列表里能看到你说的话，可随时修改重发':'说完会显示在上面的列表里';
+  if(amISpectator){
+    setHTML('myRole',
+      '<div class="seal small">观</div>'+
+      '<div>'+
+        '<div class="k">Spectator · 旁观中</div>'+
+        '<div class="v" style="font-size:15px;color:var(--ink-2)">你正在旁观本局，不能发言，也看不到其他人的身份</div>'+
+      '</div>'+
+      '<div class="tip">只能看到大家说了什么<br>本局结束后你会自动加入</div>');
+  }
 
   var actHTML = NET.isHost
     ? '<button class="btn" id="btnSkipSpeak"><span>结束发言 · 进入投票</span></button><button class="btn ghost" id="btnHostEnd"><span>结束本局</span></button><div class="note">房主可提前进入投票或终止游戏</div>'
@@ -1090,13 +1117,17 @@ function renderSpeak(s){
 function renderVote(s){
   var voting = (s.phase==='vote');
   var meId = s.you && s.you.id;
+  var amISpectator=!!(s.you&&s.you.spectator);
 
-  $('voteDesc').textContent = voting
-    ? '你怀疑谁是卧底？点选一名玩家并确认。全员投完或时间归零后公开唱票。'
-    : (s.tally && s.tally.outId ? '本轮投票结果已公布。' : '平票，无人出局，即将进入下一轮发言。');
+  $('voteDesc').textContent = amISpectator
+    ? '你正在旁观本局，不能投票，只能看大家发言和唱票结果。本局结束后你会自动加入。'
+    : (voting
+        ? '你怀疑谁是卧底？点选一名玩家并确认。全员投完或时间归零后公开唱票。'
+        : (s.tally && s.tally.outId ? '本轮投票结果已公布。' : '平票，无人出局，即将进入下一轮发言。'));
 
-  var gridHTML = s.players.map(function(p,i){
-    var canVote = voting && p.alive && p.online;
+  var voters=s.players.filter(function(p){ return !p.spectator; });
+  var gridHTML = voters.map(function(p,i){
+    var canVote = voting && p.alive && p.online && !amISpectator;
     var cls='vote-card'+(canVote?'':' dead')+((UI.selectedVote===p.id&&voting)?' sel':'');
     var voted = (p.id===meId && s.you && s.you.voted) ? '<div class="voted">已投票</div>' : '';
     return '<div class="'+cls+'" data-id="'+esc(p.id)+'" style="'+(canVote?'':'pointer-events:none;')+'">'+
@@ -1117,16 +1148,20 @@ function renderVote(s){
     });
   }
 
-  var need=s.players.filter(function(p){ return p.alive && p.online; }).length;
-  var done=s.players.filter(function(p){ return p.alive && p.online && p.voted; }).length;
+  var need=voters.filter(function(p){ return p.alive && p.online; }).length;
+  var done=voters.filter(function(p){ return p.alive && p.online && p.voted; }).length;
   setHTML('voteProgress', '<i></i><span>已投票 '+done+' / '+need+'</span>');
   $('voteProgress').className='status'+(done>=need?' on':'');
 
   var btn=$('btnVote');
-  if(voting){
+  if(voting && !amISpectator){
     if(btn.disabled!==!UI.selectedVote) btn.disabled=!UI.selectedVote;
     setHTML('btnVote', '<span>确认投票</span>');
     $('btnVoteClear').style.display='';
+  } else if(voting){
+    if(!btn.disabled) btn.disabled=true;
+    setHTML('btnVote', '<span>旁观中 · 不能投票</span>');
+    $('btnVoteClear').style.display='none';
   } else {
     if(!btn.disabled) btn.disabled=true;
     setHTML('btnVote', '<span>唱票中…</span>');
@@ -1174,7 +1209,7 @@ function renderEnd(s){
     ? s.endReason + '。下面是本局所有人的牌面。'
     : '下面是本局所有人的牌面。';
 
-  setHTML('revealGrid', s.players.map(function(p,i){
+  setHTML('revealGrid', s.players.filter(function(p){ return !p.spectator; }).map(function(p,i){
     var cls='reveal-card'+(p.role==='spy'?' red':'');
     return '<div class="'+cls+'" style="animation-delay:'+(i*0.07)+'s">'+
       (p.role==='spy'?'<div class="rip"></div>':'')+

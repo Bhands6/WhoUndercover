@@ -366,7 +366,8 @@ io.on('connection', socket => {
       log('<b>' + esc(p.name) + '</b> 进入了房间');
     } else {
       p.online = true;
-      p.spectator = inGame && !p.alive ? true : p.spectator;
+      // 对局进行中：有本局身份的是参与者，没身份的就是旁观者
+      p.spectator = inGame ? !p.role : false;
       if (wanted && wanted !== p.name) p.name = uniqueName(wanted, key);
     }
     sockets.set(socket.id, key);
