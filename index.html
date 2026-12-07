@@ -313,7 +313,7 @@ body::after{
 
 /* ============ timer ring ============ */
 .timer-wrap{display:flex;flex-direction:column;align-items:center;gap:6px}
-.ring-\boxed{position:relative;width:min(300px,72vw);aspect-ratio:1}
+.ring-box{position:relative;width:min(300px,72vw);aspect-ratio:1}
 .ring-box svg{width:100%;height:100%;transform:rotate(-90deg)}
 .ring-bg{fill:none;stroke:var(--line);stroke-width:5}
 .ring-fg{fill:none;stroke:var(--red);stroke-width:5;stroke-linecap:round;transition:stroke-dashoffset 1s linear,stroke .5s ease}
@@ -786,6 +786,7 @@ function hostStartGame(){
   if(G.players.length<3){ toast('至少需要 3 名玩家'); return; }
   if(G.players.filter(function(p){return p.online;}).length<3){ toast('在线玩家不足 3 人'); return; }
 
+  G.players = G.players.filter(function(p){ return p.online; });
   var pair = PAIRS[Math.floor(Math.random()*PAIRS.length)];
   G.words = {civ:pair[0], spy:pair[1]};
 
@@ -795,7 +796,7 @@ function hostStartGame(){
   G.players.forEach(function(p){ p.alive=true; p.ready=false; p.voted=false; });
 
   G.round=0; G.votes={}; G.tally=null; G.winner=null; G.endReason='';
-  hostLog('发牌完成：平民 <b>'+esc(pair[0])+'</b> / 卧底 <b>'+esc(pair[1])+'</b>（'+esc(pool[0].name)+' 抽到卧底）');
+  hostLog('发牌完成，身份已秘密分配');
   hostLog('房主开始了游戏');
   G.phase='deal'; G.timer=30; G.timerTotal=30;
   hostBroadcast();
@@ -864,7 +865,7 @@ function hostTally(){
 function hostEnd(winner, reason){
   G.phase='end'; G.winner=winner; G.endReason=reason||'';
   G.timer=0;
-  hostLog('本局结束：<b>'+(winner==='civ'?'平民阵营获胜':'卧底阵营获胜')+'</b>');
+  hostLog('本局结束：<b>'+(winner==='civ'?'平民阵营获胜':(winner==='spy'?'卧底阵营获胜':'游戏提前结束'))+'</b>');
   hostBroadcast();
   if(winner==='spy') confetti();
 }
@@ -1064,7 +1065,13 @@ var PHASE_TITLE = {
 
 function render(s){
   if(!s) return;
+  var prev = S && S.phase;
   S=s;
+  if(s.phase!==prev && s.phase==='deal'){
+    UI.cardFlipped=false; UI.myReady=false; UI.myVoted=false; UI.selectedVote=null;
+    $('card3d').classList.remove('flipped');
+  }
+  if(s.phase!==prev && s.phase==='vote'){ UI.selectedVote=null; UI.myVoted=false; }
   renderRail(s);
   renderTopbar(s);
   var view = {lobby:'view-lobby', deal:'view-deal', speak:'view-speak', vote:'view-vote', result:'view-vote', end:'view-end'}[s.phase] || 'view-lobby';
@@ -1317,7 +1324,7 @@ function renderEnd(s){
     : '<button class="btn lg" disabled><span>等待房主开局</span></button><div class="note">房主可以重新开一局，或回到大厅调整</div>';
 
   if(NET.isHost){
-    $('btnAgain').addEventListener('click', function(){ hostBackToLobby(); });
+    $('btnAgain').addEventListener('click', function(){ hostBackToLobby(); hostStartGame(); });
     $('btnBackLobby').addEventListener('click', function(){ hostBackToLobby(); });
   }
 }
