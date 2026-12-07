@@ -7,7 +7,6 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { Server } = require('socket.io');
 
 const PORT = Number(process.env.PORT) || 3000;
 const BOT_COUNT = 3;
@@ -23,9 +22,7 @@ const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
 };
-const server = http.createServer((req, res) => {
-  let url = '/';
-  try { url = decodeURIComponent(req.url.split('?')[0]); } catch (_) {}
+function serveStatic(req, res, url) {
   if (url === '/') url = '/index.html';
   const file = path.normalize(path.join(__dirname, url));
   if (file.indexOf(__dirname) !== 0) {
@@ -43,8 +40,19 @@ const server = http.createServer((req, res) => {
     });
     res.end(data);
   });
+}
+
+const server = http.createServer((req, res) => {
+  let parsed;
+  try { parsed = new URL(req.url, 'http://localhost'); } catch (_) { return serveStatic(req, res, '/'); }
+  const url = parsed.pathname;
+
+  if (url === '/events') return handleEvents(req, res, parsed);
+  if (url.indexOf('/api/') === 0) return handleApi(req, res, url.slice(5));
+
+  serveStatic(req, res, decodeURIComponent(url));
 });
-const io = new Server(server, { pingInterval: 20000, pingTimeout: 15000 });
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log('WhoUndercover running -> http://localhost:' + PORT);
 });
@@ -81,9 +89,10 @@ const state = {
   aiQueue: [], nextAISayAt: 0
 };
 const players = new Map();   // key -> player
-const sockets = new Map();   // socket.id -> key
+const conns = new Map();     // key -> SSE response（EventSource 长连接）
 const joinOrder = [];        // 真人加入顺序
 let hostKey = null;
+const OFFLINE_GRACE = Number(process.env.OFFLINE_GRACE || 4000); // 断线宽限，避免刷新时误判离场
 
 /* ---------- 工具 ---------- */
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -102,10 +111,10 @@ function activePlayers() { return [...players.values()].filter(p => p.online && 
 function onlineHumans() { return activePlayers().filter(p => !p.bot); }
 // 所有在线真人（含对局中进来的旁观者）——用于判断"已经有真人陪玩，AI 该退场"
 function onlineHumanCount() { return [...players.values()].filter(p => !p.bot && p.online).length; }
-function keyForSocket(sid) { return sockets.get(sid) || null; }
-function socketForKey(key) {
-  for (const [sid, k] of sockets) if (k === key) return io.sockets.sockets.get(sid);
-  return null;
+function sendEvent(key, event, payload) {
+  const res = conns.get(key);
+  if (!res) return;
+  try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'); } catch (_) {}
 }
 function ensureHost() {
   const humans = onlineHumans();
@@ -163,8 +172,7 @@ function syncBots() {
 }
 
 /* ---------- 按连接定制视图：只让自己看到自己的词 ---------- */
-function viewFor(socketId) {
-  const key = keyForSocket(socketId);
+function viewFor(key) {
   const me = key ? players.get(key) : null;
   const end = state.phase === 'end';
   return {
@@ -189,8 +197,13 @@ function viewFor(socketId) {
     tally: state.tally, log: state.log
   };
 }
-function broadcast() { io.sockets.sockets.forEach(s => s.emit('state', viewFor(s.id))); }
-function toast(sid, text) { const s = io.sockets.sockets.get(sid); if (s) s.emit('toast', { text: String(text) }); }
+function broadcast() {
+  conns.forEach((res, key) => {
+    const view = viewFor(key);
+    try { res.write('event: state\ndata: ' + JSON.stringify(view) + '\n\n'); } catch (_) {}
+  });
+}
+function toast(key, text) { sendEvent(key, 'toast', { text: String(text) }); }
 
 /* ---------- 阶段流程 ---------- */
 function startGame(actorKey) {
@@ -343,125 +356,172 @@ setInterval(() => {
 }, 1000).unref();
 
 /* ============================================================
-   连接
+   传输层：SSE 推送 + POST 动作（零依赖，不依赖 socket.io）
    ============================================================ */
-io.on('connection', socket => {
-  socket.emit('state', viewFor(socket.id));
 
-  socket.on('join', payload => {
-    const rawKey = payload && payload.key ? String(payload.key) : '';
-    const key = rawKey.replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 40) || ('p-' + socket.id);
-    const wanted = normalizeName(payload && payload.name);
-    let p = players.get(key);
-    const inGame = state.phase !== 'lobby' && state.phase !== 'end';
+/* ---------- 建立 SSE 长连接：/events?key=&name= ---------- */
+function handleEvents(req, res, parsed) {
+  const rawKey = String(parsed.searchParams.get('key') || '');
+  const key = rawKey.replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 40) || ('p-' + Math.random().toString(36).slice(2, 10));
+  const wanted = normalizeName(parsed.searchParams.get('name') || '');
 
-    if (!p) {
-      p = {
-        key, name: uniqueName(wanted || '玩家', key), bot: false, online: true,
-        spectator: inGame, role: null, word: null, alive: true,
-        ready: false, voted: false, say: null
-      };
-      players.set(key, p);
-      joinOrder.push(key);
-      log('<b>' + esc(p.name) + '</b> 进入了房间');
-    } else {
-      p.online = true;
-      // 对局进行中：有本局身份的是参与者，没身份的就是旁观者
-      p.spectator = inGame ? !p.role : false;
-      if (wanted && wanted !== p.name) p.name = uniqueName(wanted, key);
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.write('retry: 2000\n\n');
+
+  // 同一玩家重复连接（刷新/重连）→ 关掉旧的
+  const old = conns.get(key);
+  if (old && old !== res) { try { old.end(); } catch (_) {} }
+  conns.set(key, res);
+
+  const inGame = state.phase !== 'lobby' && state.phase !== 'end';
+  let p = players.get(key);
+  if (!p) {
+    p = {
+      key, name: uniqueName(wanted || '玩家', key), bot: false, online: true,
+      spectator: inGame, role: null, word: null, alive: true,
+      ready: false, voted: false, say: null, sayAt: 0
+    };
+    players.set(key, p);
+    joinOrder.push(key);
+    log('<b>' + esc(p.name) + '</b> 进入了房间');
+  } else {
+    p.online = true;
+    p.spectator = inGame ? !p.role : false;
+    if (wanted && wanted !== p.name) p.name = uniqueName(wanted, key);
+  }
+  ensureHost();
+  syncBots();
+
+  sendEvent(key, 'joined', { key, name: p.name });
+  broadcast();
+
+  const ping = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch (_) { clearInterval(ping); }
+  }, 20000);
+  ping.unref();
+
+  const cleanup = () => {
+    clearInterval(ping);
+    if (conns.get(key) === res) conns.delete(key);
+    // 宽限期：刷新页面这类短暂断开不算离场
+    setTimeout(() => {
+      if (conns.has(key)) return;
+      const pl = players.get(key);
+      if (pl) pl.online = false;
+      ensureHost();
+      syncBots();
+      broadcast();
+    }, OFFLINE_GRACE).unref();
+  };
+  req.on('close', cleanup);
+  req.on('aborted', cleanup);
+  res.on('close', cleanup);
+}
+
+/* ---------- POST /api/<action> ---------- */
+function handleApi(req, res, action) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json' });
+    return res.end('{"ok":false}');
+  }
+  let body = '';
+  let tooBig = false;
+  req.on('data', chunk => {
+    body += chunk;
+    if (body.length > 8192) { tooBig = true; req.destroy(); }
+  });
+  req.on('end', () => {
+    if (tooBig) return;
+    let payload = {};
+    try { payload = JSON.parse(body || '{}'); } catch (_) { payload = {}; }
+    const rawKey = String(payload.key || '');
+    const key = rawKey.replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 40);
+    const p = key ? players.get(key) : null;
+
+    handleAction(action, key, p, payload);
+
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+    res.end('{"ok":true}');
+  });
+}
+
+function handleAction(action, key, p, payload) {
+  switch (action) {
+    case 'rename': {
+      if (!p || p.bot) return;
+      const n = normalizeName(payload.name);
+      if (!n) return;
+      p.name = uniqueName(n, key);
+      broadcast();
+      toast(key, '昵称已改成「' + p.name + '」');
+      return;
     }
-    sockets.set(socket.id, key);
-    ensureHost();
-    syncBots();
-    socket.emit('joined', { key, name: p.name });
-    broadcast();
-  });
-
-  socket.on('start', () => {
-    const key = keyForSocket(socket.id);
-    startGame(key);
-  });
-  socket.on('ready', () => {
-    const key = keyForSocket(socket.id);
-    const p = key ? players.get(key) : null;
-    if (!p || state.phase !== 'deal' || p.spectator) return;
-    p.ready = true;
-    broadcast();
-    if (allReady()) beginSpeak();
-  });
-  socket.on('say', payload => {
-    const key = keyForSocket(socket.id);
-    const p = key ? players.get(key) : null;
-    if (!p || state.phase !== 'speak' || p.spectator || !p.alive || p.bot) return;
-    p.say = String(payload && payload.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 60);
-    p.sayAt = Date.now();
-    broadcast();
-  });
-  socket.on('vote', payload => {
-    const key = keyForSocket(socket.id);
-    const p = key ? players.get(key) : null;
-    if (!p || state.phase !== 'vote' || p.spectator || !p.alive) return;
-    const target = players.get(String(payload && payload.target || ''));
-    if (!target || !target.alive || !target.online) return;
-    state.votes[p.key] = target.key;
-    p.voted = true;
-    broadcast();
-    if (allVoted()) tally();
-  });
-  socket.on('skipSpeak', () => {
-    const key = keyForSocket(socket.id);
-    if (key && key === hostKey && state.phase === 'speak') beginVote();
-  });
-  socket.on('end', () => {
-    const key = keyForSocket(socket.id);
-    if (key && key === hostKey && state.phase !== 'lobby' && state.phase !== 'end') {
-      endGame(null, '房主提前结束了游戏');
+    case 'start':
+      startGame(key);
+      return;
+    case 'ready': {
+      if (!p || state.phase !== 'deal' || p.spectator) return;
+      p.ready = true;
+      broadcast();
+      if (allReady()) beginSpeak();
+      return;
     }
-  });
-  socket.on('again', () => {
-    const key = keyForSocket(socket.id);
-    if (key && key === hostKey && state.phase === 'end') {
-      backToLobby();
-      startGame(hostKey);
+    case 'say': {
+      if (!p || state.phase !== 'speak' || p.spectator || !p.alive || p.bot) return;
+      p.say = String(payload.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 60);
+      p.sayAt = Date.now();
+      broadcast();
+      return;
     }
-  });
-  socket.on('back', () => {
-    const key = keyForSocket(socket.id);
-    if (key && key === hostKey && state.phase === 'end') backToLobby();
-  });
-  socket.on('addAI', () => {
-    const key = keyForSocket(socket.id);
-    if (key !== hostKey || state.phase !== 'lobby') return;
-    if (activePlayers().length >= 12) return;
-    const botKey = 'bot:' + Math.random().toString(36).slice(2, 8);
-    const used = new Set([...players.values()].map(p => p.name));
-    const name = BOT_NAMES.find(n => !used.has(n)) || ('玩家' + Math.floor(Math.random() * 90 + 10));
-    players.set(botKey, { key: botKey, name, bot: true, online: true, spectator: false,
-      role: null, word: null, alive: true, ready: false, voted: false, say: null });
-    broadcast();
-  });
-  socket.on('removeAI', () => {
-    const key = keyForSocket(socket.id);
-    if (key !== hostKey || state.phase !== 'lobby') return;
-    [...players.values()].filter(p => p.bot).forEach(p => players.delete(p.key));
-    broadcast();
-  });
-  socket.on('rename', payload => {
-    const key = keyForSocket(socket.id);
-    const p = key ? players.get(key) : null;
-    if (!p || p.bot) return;
-    const n = normalizeName(payload && payload.name);
-    if (n) { p.name = uniqueName(n, key); broadcast(); toast(socket.id, '昵称已改成「' + p.name + '」'); }
-  });
-
-  socket.on('disconnect', () => {
-    const key = sockets.get(socket.id);
-    sockets.delete(socket.id);
-    if (!key) return;
-    const p = players.get(key);
-    if (p) p.online = false;
-    ensureHost();
-    syncBots();
-    broadcast();
-  });
-});
+    case 'vote': {
+      if (!p || state.phase !== 'vote' || p.spectator || !p.alive) return;
+      const target = players.get(String(payload.target || ''));
+      if (!target || !target.alive || !target.online || target.spectator) return;
+      state.votes[p.key] = target.key;
+      p.voted = true;
+      broadcast();
+      if (allVoted()) tally();
+      return;
+    }
+    case 'skipSpeak':
+      if (key && key === hostKey && state.phase === 'speak') beginVote();
+      return;
+    case 'end':
+      if (key && key === hostKey && state.phase !== 'lobby' && state.phase !== 'end') {
+        endGame(null, '房主提前结束了游戏');
+      }
+      return;
+    case 'again':
+      if (key && key === hostKey && state.phase === 'end') {
+        backToLobby();
+        startGame(hostKey);
+      }
+      return;
+    case 'back':
+      if (key && key === hostKey && state.phase === 'end') backToLobby();
+      return;
+    case 'addAI': {
+      if (key !== hostKey || state.phase !== 'lobby') return;
+      if (activePlayers().length >= 12) return;
+      const botKey = 'bot:' + Math.random().toString(36).slice(2, 8);
+      const used = new Set([...players.values()].map(x => x.name));
+      const name = BOT_NAMES.find(n => !used.has(n)) || ('玩家' + Math.floor(Math.random() * 90 + 10));
+      players.set(botKey, { key: botKey, name, bot: true, online: true, spectator: false,
+        role: null, word: null, alive: true, ready: false, voted: false, say: null, sayAt: 0 });
+      broadcast();
+      return;
+    }
+    case 'removeAI':
+      if (key !== hostKey || state.phase !== 'lobby') return;
+      [...players.values()].filter(x => x.bot).forEach(x => players.delete(x.key));
+      broadcast();
+      return;
+    default:
+      return;
+  }
+}

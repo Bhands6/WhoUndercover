@@ -8,7 +8,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;1,6..96,400&family=Noto+Sans+SC:wght@300;400;500;700&family=Noto+Serif+SC:wght@400;600;700;900&display=swap" rel="stylesheet">
-<script src="/socket.io/socket.io.js"></script>
 <style>
 :root{
   --bg:#12100E; --bg-deep:#0B0A08; --surface:#1A1713; --surface-2:#221D18;
@@ -755,9 +754,8 @@ body::after{
 'use strict';
 
 /* ============================================================
-   socket.io client · single room
+   SSE + fetch · single room（零依赖，不加载任何外部脚本）
    ============================================================ */
-var socket = null;
 var S = null;
 var UI = { selectedVote:null, cardFlipped:false, myReady:false, myVoted:false, sayDraft:'' };
 var NET = { isHost:false, room:'PUBLIC', joined:false };
@@ -811,25 +809,42 @@ function mapState(v){
   };
 }
 
+/* 动作统一走 POST，零依赖 */
+var MY_KEY='';
+function act(name, payload){
+  if(!MY_KEY) return;
+  var body={key:MY_KEY};
+  if(payload){ for(var k in payload) body[k]=payload[k]; }
+  try{
+    fetch('/api/'+name, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body),
+      keepalive:true
+    }).catch(function(){});
+  }catch(e){}
+}
+
+var es=null, prevPhase=null;
 function enterRoom(){
-  if(typeof io==='undefined'){ toast('联机组件加载失败，请确认通过服务器访问'); return; }
   var name=($('inName').value||'').trim();
   if(!name){ toast('请先填写昵称'); $('inName').focus(); return; }
   name=name.slice(0,8);
   try{ localStorage.setItem('uc_name',name); }catch(e){}
+  MY_KEY=clientKey();
 
-  if(socket){ socket.disconnect(); }
-  socket=io();
+  if(es){ try{ es.close(); }catch(e){} es=null; }
   NET.joined=false;
-  socket.on('connect', function(){
-    socket.emit('join', {key:clientKey(), name:name});
-  });
-  socket.on('joined', function(j){
+  es=new EventSource('/events?key='+encodeURIComponent(MY_KEY)+'&name='+encodeURIComponent(name));
+
+  es.addEventListener('joined', function(ev){
+    var j=JSON.parse(ev.data);
     NET.joined=true;
     showRoom();
     toast('已进入房间，你好 '+j.name);
   });
-  socket.on('state', function(v){
+  es.addEventListener('state', function(ev){
+    var v=JSON.parse(ev.data);
     NET.isHost=!!v.isHost;
     var s=mapState(v);
     if(s && s.you && s.you.spectator && !$('spectatorTip')){
@@ -843,15 +858,16 @@ function enterRoom(){
     if(s && !(s.you&&s.you.spectator)){
       var old=$('spectatorTip'); if(old) old.remove();
     }
-    var prev=socket._prevPhase;
     render(s);
-    if(s.phase==='end' && prev!=='end' && s.winner==='spy') confetti();
-    socket._prevPhase=s.phase;
+    if(s.phase==='end' && prevPhase!=='end' && s.winner==='spy') confetti();
+    prevPhase=s.phase;
   });
-  socket.on('toast', function(m){ toast(m.text||''); });
-  socket.on('disconnect', function(){
-    toast('与房间断开连接，正在重连…');
+  es.addEventListener('toast', function(ev){
+    var m=JSON.parse(ev.data); toast(m.text||'');
   });
+  es.onerror=function(){
+    if(NET.joined) toast('连接中断，正在自动重连…');
+  };
 }
 
 function showRoom(){
@@ -978,11 +994,11 @@ function renderLobby(s){
   }
   if(setHTML('lobbyActions', actions) && NET.isHost){
     var b=$('btnHostStart');
-    if(b && !b.disabled) b.addEventListener('click', function(){ socket.emit('start'); });
+    if(b && !b.disabled) b.addEventListener('click', function(){ act('start'); });
     var ba=$('btnAddAI');
-    if(ba && !ba.disabled) ba.addEventListener('click', function(){ socket.emit('addAI'); });
+    if(ba && !ba.disabled) ba.addEventListener('click', function(){ act('addAI'); });
     var br=$('btnRemoveAI');
-    if(br && !br.disabled) br.addEventListener('click', function(){ socket.emit('removeAI'); });
+    if(br && !br.disabled) br.addEventListener('click', function(){ act('removeAI'); });
   }
 }
 
@@ -1107,9 +1123,9 @@ function renderSpeak(s){
     : '<div class="note">房主可随时结束本局 · 发言时间结束自动进入投票</div>';
   if(setHTML('speakActions', actHTML) && NET.isHost){
     var bs=$('btnSkipSpeak');
-    if(bs) bs.addEventListener('click', function(){ socket.emit('skipSpeak'); });
+    if(bs) bs.addEventListener('click', function(){ act('skipSpeak'); });
     var b=$('btnHostEnd');
-    if(b) b.addEventListener('click', function(){ socket.emit('end'); });
+    if(b) b.addEventListener('click', function(){ act('end'); });
   }
 }
 
@@ -1225,8 +1241,8 @@ function renderEnd(s){
     : '<button class="btn lg" disabled><span>等待房主开局</span></button><div class="note">房主可以重新开一局，或回到大厅调整</div>';
 
   if(setHTML('endActions', endAct) && NET.isHost){
-    $('btnAgain').addEventListener('click', function(){ socket.emit('again'); });
-    $('btnBackLobby').addEventListener('click', function(){ socket.emit('back'); });
+    $('btnAgain').addEventListener('click', function(){ act('again'); });
+    $('btnBackLobby').addEventListener('click', function(){ act('back'); });
   }
 }
 
@@ -1280,14 +1296,14 @@ $('card3d').addEventListener('click', function(){
 $('btnReady').addEventListener('click', function(){
   if(UI.myReady) return;
   UI.myReady=true;
-  if(socket) socket.emit('ready');
+  act('ready');
   if(S && S.phase==='deal') renderDeal(S);
 });
 
 $('btnVote').addEventListener('click', function(){
   if(!UI.selectedVote) return;
   UI.myVoted=true;
-  if(socket) socket.emit('vote', {target:UI.selectedVote});
+  act('vote', {target:UI.selectedVote});
   toast('已投票，等待其他玩家…');
 });
 $('btnVoteClear').addEventListener('click', function(){
@@ -1299,7 +1315,7 @@ function submitSay(){
   if(!S || S.phase!=='speak' || !S.you || !S.you.alive) return;
   var text=($('inSay').value||'').replace(/[\r\n]+/g,' ').trim().slice(0,60);
   if(!text){ toast('先写点什么再发言'); return; }
-  if(socket) socket.emit('say', {text:text});
+  act('say', {text:text});
   UI.sayDraft='';
   $('inSay').value='';
   toast('发言已发送');
@@ -1339,7 +1355,7 @@ function confetti(){
   var saved='';
   try{ saved=localStorage.getItem('uc_name')||''; }catch(e){}
   if(saved) $('inName').value=saved;
-  if(typeof io==='undefined') toast('联机组件未能加载，请确认已从服务器打开页面');
+  if(typeof EventSource==='undefined') toast('当前浏览器不支持实时联机，请换用现代浏览器');
 })();
 
 })();</script>
