@@ -12,6 +12,9 @@ const { Server } = require('socket.io');
 const PORT = Number(process.env.PORT) || 3000;
 const BOT_COUNT = 3;
 const DEAL_TIME = 30, SPEAK_TIME = 60, VOTE_TIME = 45, RESULT_TIME = 7;
+// AI 发言节奏：每个 AI 开口前等待的毫秒区间（测试可用环境变量缩短）
+const AI_SAY_MIN = Number(process.env.AI_SAY_MIN || 3500);
+const AI_SAY_MAX = Number(process.env.AI_SAY_MAX || 9000);
 
 /* ---------- 静态文件 ---------- */
 const MIME = {
@@ -74,7 +77,8 @@ const AI_SPEECH = [
 const state = {
   phase: 'lobby', round: 0, timer: 0, timerTotal: 0,
   words: { civ: '', spy: '' }, votes: {}, tally: null, winner: null,
-  endReason: '', log: [], logSeq: 0
+  endReason: '', log: [], logSeq: 0,
+  aiQueue: [], nextAISayAt: 0
 };
 const players = new Map();   // key -> player
 const sockets = new Map();   // socket.id -> key
@@ -191,13 +195,17 @@ function beginSpeak() {
   state.round++;
   state.phase = 'speak'; state.timer = SPEAK_TIME; state.timerTotal = SPEAK_TIME;
   state.tally = null; state.votes = {};
-  players.forEach(p => { p.voted = false; p.say = p.bot ? pick(AI_SPEECH) : null; });
+  players.forEach(p => { p.voted = false; p.say = null; });
+  // AI 不一次性说完：排成随机队列，每隔几秒才有一个开口
+  state.aiQueue = shuffle(activePlayers().filter(p => p.bot && p.alive).map(p => p.key));
+  state.nextAISayAt = Date.now() + AI_SAY_MIN * (0.6 + Math.random() * 0.6);
   log('第 <b>' + state.round + '</b> 轮自由发言开始（60 秒）');
   broadcast();
 }
 function beginVote() {
   state.phase = 'vote'; state.timer = VOTE_TIME; state.timerTotal = VOTE_TIME;
   state.votes = {}; state.tally = null;
+  state.aiQueue = []; state.nextAISayAt = 0;
   players.forEach(p => { p.voted = false; });
   log('第 <b>' + state.round + '</b> 轮投票开始');
   broadcast();
@@ -242,6 +250,7 @@ function tally() {
 }
 function backToLobby() {
   state.phase = 'lobby'; state.round = 0; state.timer = 0;
+  state.aiQueue = []; state.nextAISayAt = 0;
   players.forEach(p => {
     if (p.spectator) p.spectator = false;
     p.role = null; p.word = null; p.alive = true;
@@ -279,6 +288,16 @@ setInterval(() => {
       if (p.bot && p.alive && p.online && !p.ready) p.ready = true;
     });
     if (allReady()) { beginSpeak(); return; }
+  }
+  if (state.phase === 'speak' && state.aiQueue.length && Date.now() >= state.nextAISayAt) {
+    const key = state.aiQueue.shift();
+    const p = players.get(key);
+    if (p && p.bot && p.alive && p.online && !p.say) {
+      p.say = pick(AI_SPEECH);
+      // 下一个 AI 的开口时间：形成先后感
+      state.nextAISayAt = Date.now() + AI_SAY_MIN + Math.random() * (AI_SAY_MAX - AI_SAY_MIN);
+      broadcast();
+    }
   }
   if (state.phase === 'vote') {
     players.forEach(p => {
