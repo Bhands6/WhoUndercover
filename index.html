@@ -731,7 +731,7 @@ var HINTS = ["Keep it secret","Don't look around","Memorize it","Hide your role"
 var NET = { peer:null, hostConn:null, conns:{}, isHost:false, room:'', dead:false, tried:false };
 var ME  = { id:null, name:'' };
 var S   = null;                 // projected game state (both host & guest render from this)
-var UI  = { selectedVote:null, cardFlipped:false, myReady:false, myVoted:false };
+var UI  = { selectedVote:null, cardFlipped:false, myReady:false, myVoted:false, sayDraft:'' };
 
 /* host-authoritative state */
 var G = null;
@@ -1190,6 +1190,7 @@ function render(s){
     $('card3d').classList.remove('flipped');
   }
   if(s.phase!==prev && s.phase==='vote'){ UI.selectedVote=null; UI.myVoted=false; }
+  if(s.phase!==prev && s.phase==='speak'){ UI.sayDraft=''; }
   renderRail(s);
   renderTopbar(s);
   var view = {lobby:'view-lobby', deal:'view-deal', speak:'view-speak', vote:'view-vote', result:'view-vote', end:'view-end'}[s.phase] || 'view-lobby';
@@ -1345,8 +1346,13 @@ function renderSpeak(s){
 
   var mySay=(s.you&&s.you.say)||'';
   var canSay=!!(s.you&&s.you.alive);
+  var sayInput=$('inSay');
   $('sayBox').style.display=canSay?'':'none';
-  $('inSay').value=mySay;
+  if(document.activeElement===sayInput){
+    UI.sayDraft=sayInput.value;
+  } else {
+    sayInput.value=UI.sayDraft;
+  }
   $('sayMeta').textContent=mySay?'已发言：你上面说的话会出现在你的座位上，可随时修改':'本轮可修改，重新发送会覆盖上一条';
 
   $('speakActions').innerHTML = NET.isHost
@@ -1610,6 +1616,8 @@ function submitSay(){
   } else {
     guestSend({t:'say', text:text});
   }
+  UI.sayDraft=text;
+  $('inSay').value=text;
   toast('发言已发送');
 }
 $('btnSay').addEventListener('click', submitSay);
